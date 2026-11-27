@@ -24,7 +24,12 @@ async function bootstrap() {
 
   // ── CORS ────────────────────────────────────────────────────────
   app.enableCors({
-    origin: [frontendUrl, 'http://localhost:5173'],
+    origin: [
+      frontendUrl,
+      'https://certichain-v2.vercel.app',
+      'https://frontend-lyart-beta-25.vercel.app',
+      'http://localhost:5173',
+    ],
     credentials: true, // Required for cookies (refresh token)
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
