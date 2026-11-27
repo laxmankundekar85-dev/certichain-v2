@@ -1,13 +1,44 @@
 import axios from 'axios';
 
+const DEFAULT_API_BASE_URL = 'http://localhost:3000/api';
+
+export interface ApiEnvConfig {
+  VITE_API_BASE_URL?: string;
+  VITE_API_URL?: string;
+}
+
+/**
+ * Normalize an API base URL by trimming trailing slashes and ensuring a single
+ * `/api` suffix without duplicating `/api/api`.
+ */
+export function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return DEFAULT_API_BASE_URL;
+  }
+  return /\/api$/i.test(trimmed) ? trimmed : `${trimmed}/api`;
+}
+
+/**
+ * Resolve the API base URL with priority:
+ * `VITE_API_BASE_URL || VITE_API_URL || http://localhost:3000/api`.
+ */
+export function resolveApiBaseUrl(env: ApiEnvConfig = {}): string {
+  const raw =
+    env.VITE_API_BASE_URL?.trim() ||
+    env.VITE_API_URL?.trim() ||
+    DEFAULT_API_BASE_URL;
+  return normalizeApiBaseUrl(raw);
+}
+
 /**
  * Axios instance configured for CertiChain API.
- * - Base URL from environment variable
+ * - Base URL from environment variable (`VITE_API_BASE_URL` or `VITE_API_URL`)
  * - Request interceptor adds JWT access token from localStorage
  * - Response interceptor handles 401 → auto token refresh
  */
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api',
+  baseURL: resolveApiBaseUrl(import.meta.env ?? {}),
   timeout: 15000,
   withCredentials: true, // Send HttpOnly cookies (refresh token)
   headers: {

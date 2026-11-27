@@ -1,7 +1,10 @@
 import {
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,24 +14,39 @@ import * as argon2 from 'argon2';
 import { AuthUser } from '@certichain/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { computeSha256Hex } from '../common/utils/sha256.util';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 
+interface LoginAttemptRecord {
+  count: number;
+  lockedUntil?: number;
+}
+
+export interface AuthRequestMeta {
+  ipAddress?: string;
+  userAgent?: string;
+}
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+  private readonly failedAttempts = new Map<string, LoginAttemptRecord>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly auditService: AuditService,
-  ) {}
+  ) { }
 
-  async register(dto: RegisterDto) {
+  async register(dto: RegisterDto, meta?: AuthRequestMeta) {
     if (dto.role === UserRole.SUPER_ADMIN) {
       throw new ForbiddenException('Public registration cannot create Super Admin accounts');
     }
 
-    const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    const email = dto.email.toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new ConflictException('Email is already registered');
     }
@@ -37,7 +55,7 @@ export class AuthService {
     const user = await this.prisma.user.create({
       data: {
         name: dto.name,
-        email: dto.email.toLowerCase(),
+        email,
         passwordHash,
         role: dto.role,
         isActive: true,
@@ -52,7 +70,7 @@ export class AuthService {
       metadata: { role: user.role },
     });
 
-    const tokens = await this.issueTokens(user.id, user.email, user.role);
+    const tokens = await this.issueAndPersistTokens(user.id, user.email, user.role, meta);
     return {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -60,16 +78,21 @@ export class AuthService {
     };
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, meta?: AuthRequestMeta) {
+    const email = dto.email.toLowerCase();
+    this.assertNotLocked(email);
+
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase() },
+      where: { email },
       include: {
         adminMapping: { select: { institutionId: true } },
+        issuerProfile: { select: { id: true, institutionId: true, status: true } },
         studentProfile: { select: { id: true, institutionId: true } },
       },
     });
 
     if (!user) {
+      this.recordFailedAttempt(email);
       throw new UnauthorizedException('Invalid email or password');
     }
 
@@ -81,8 +104,11 @@ export class AuthService {
 
     const passwordValid = await argon2.verify(user.passwordHash, dto.password);
     if (!passwordValid) {
+      this.recordFailedAttempt(email);
       throw new UnauthorizedException('Invalid email or password');
     }
+
+    this.failedAttempts.delete(email);
 
     await this.auditService.log({
       actorUserId: user.id,
@@ -91,7 +117,7 @@ export class AuthService {
       entityId: user.id,
     });
 
-    const tokens = await this.issueTokens(user.id, user.email, user.role);
+    const tokens = await this.issueAndPersistTokens(user.id, user.email, user.role, meta);
     return {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -99,26 +125,75 @@ export class AuthService {
     };
   }
 
-  async refresh(refreshToken: string | undefined) {
+  async refresh(refreshToken: string | undefined, meta?: AuthRequestMeta) {
     if (!refreshToken) {
       throw new UnauthorizedException('Refresh token missing');
     }
 
+    let payload: { sub: string; email: string; role: string };
     try {
-      const payload = await this.jwtService.verifyAsync<{ sub: string; email: string; role: string }>(
+      payload = await this.jwtService.verifyAsync<{ sub: string; email: string; role: string }>(
         refreshToken,
         { secret: this.config.get<string>('JWT_REFRESH_SECRET') },
       );
-
-      const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
-      if (!user || !user.isActive) {
-        throw new UnauthorizedException('Invalid or inactive user');
-      }
-
-      return this.issueTokens(user.id, user.email, user.role);
     } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
+
+    const tokenHash = computeSha256Hex(Buffer.from(refreshToken, 'utf-8'));
+    const stored = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
+
+    if (stored) {
+      // Reuse detection: if an already-revoked token is replayed, revoke all user sessions
+      if (stored.revokedAt) {
+        this.logger.warn(`Refresh token reuse detected for user ${stored.userId}`);
+        await this.prisma.refreshToken.updateMany({
+          where: { userId: stored.userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+        throw new UnauthorizedException('Refresh token has been revoked');
+      }
+
+      if (stored.expiresAt < new Date()) {
+        throw new UnauthorizedException('Refresh token expired');
+      }
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Invalid or inactive user');
+    }
+
+    const nextTokens = await this.issueAndPersistTokens(user.id, user.email, user.role, meta);
+    const nextHash = computeSha256Hex(Buffer.from(nextTokens.refreshToken, 'utf-8'));
+
+    if (stored) {
+      await this.prisma.refreshToken.update({
+        where: { id: stored.id },
+        data: { revokedAt: new Date(), replacedByTokenHash: nextHash },
+      });
+    }
+
+    return nextTokens;
+  }
+
+  async logout(userId: string, refreshToken?: string): Promise<{ message: string }> {
+    if (refreshToken) {
+      const tokenHash = computeSha256Hex(Buffer.from(refreshToken, 'utf-8'));
+      await this.prisma.refreshToken.updateMany({
+        where: { userId, tokenHash, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+
+    await this.auditService.log({
+      actorUserId: userId,
+      action: 'USER_LOGOUT',
+      entityType: 'User',
+      entityId: userId,
+    });
+
+    return { message: 'Logged out successfully' };
   }
 
   async getMe(userId: string): Promise<AuthUser> {
@@ -126,6 +201,7 @@ export class AuthService {
       where: { id: userId },
       include: {
         adminMapping: { select: { institutionId: true } },
+        issuerProfile: { select: { id: true, institutionId: true, status: true } },
         studentProfile: { select: { id: true, institutionId: true } },
       },
     });
@@ -137,7 +213,42 @@ export class AuthService {
     return this.mapAuthUser(user);
   }
 
-  private async issueTokens(userId: string, email: string, role: UserRole) {
+  private assertNotLocked(email: string): void {
+    const record = this.failedAttempts.get(email);
+    if (!record?.lockedUntil) return;
+
+    if (Date.now() < record.lockedUntil) {
+      throw new HttpException(
+        'Too many failed login attempts. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    this.failedAttempts.delete(email);
+  }
+
+  private recordFailedAttempt(email: string): void {
+    const maxAttempts = this.config.get<number>('AUTH_MAX_FAILED_ATTEMPTS', 5);
+    const lockoutMinutes = this.config.get<number>('AUTH_LOCKOUT_MINUTES', 15);
+    const current = this.failedAttempts.get(email) ?? { count: 0 };
+    const nextCount = current.count + 1;
+
+    if (nextCount >= maxAttempts) {
+      this.failedAttempts.set(email, {
+        count: nextCount,
+        lockedUntil: Date.now() + lockoutMinutes * 60 * 1000,
+      });
+    } else {
+      this.failedAttempts.set(email, { count: nextCount });
+    }
+  }
+
+  private async issueAndPersistTokens(
+    userId: string,
+    email: string,
+    role: UserRole,
+    meta?: AuthRequestMeta,
+  ) {
     const payload = { sub: userId, email, role };
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {
@@ -150,6 +261,19 @@ export class AuthService {
       }),
     ]);
 
+    const tokenHash = computeSha256Hex(Buffer.from(refreshToken, 'utf-8'));
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId,
+        tokenHash,
+        expiresAt,
+        ipAddress: meta?.ipAddress ?? null,
+        userAgent: meta?.userAgent ?? null,
+      },
+    });
+
     return { accessToken, refreshToken };
   }
 
@@ -160,6 +284,7 @@ export class AuthService {
     role: UserRole;
     isActive: boolean;
     adminMapping?: { institutionId: string } | null;
+    issuerProfile?: { id: string; institutionId: string; status: string } | null;
     studentProfile?: { id: string; institutionId: string } | null;
   }): AuthUser {
     return {
@@ -168,9 +293,13 @@ export class AuthService {
       email: user.email,
       role: user.role,
       isActive: user.isActive,
-      institutionId: user.adminMapping?.institutionId ?? user.studentProfile?.institutionId,
+      institutionId:
+        user.adminMapping?.institutionId ??
+        user.issuerProfile?.institutionId ??
+        user.studentProfile?.institutionId,
       studentId: user.studentProfile?.id,
+      issuerId: user.issuerProfile?.id,
+      issuerStatus: user.issuerProfile?.status,
     };
   }
 }
-

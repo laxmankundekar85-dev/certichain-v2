@@ -19,10 +19,28 @@ export function VerificationResultCard({ data }: { data: VerificationResponse })
         'No matching active record was found, or the uploaded PDF hash does not match the blockchain.',
     },
     REVOKED: {
-      border: 'border-amber-300 bg-amber-50/70',
-      icon: <Ban className="h-12 w-12 text-amber-600" />,
+      border: 'border-rose-300 bg-rose-50/70',
+      icon: <Ban className="h-12 w-12 text-rose-600" />,
       title: 'Certificate Revoked',
       subtitle: 'This certificate was previously issued but has been officially revoked by the institution.',
+    },
+    SUSPENDED: {
+      border: 'border-orange-300 bg-orange-50/70',
+      icon: <AlertTriangle className="h-12 w-12 text-orange-600" />,
+      title: 'Credential Suspended',
+      subtitle: 'This credential is temporarily suspended by the issuing institution pending review.',
+    },
+    EXPIRED: {
+      border: 'border-amber-300 bg-amber-50/70',
+      icon: <AlertTriangle className="h-12 w-12 text-amber-600" />,
+      title: 'Credential Expired',
+      subtitle: 'This credential was valid previously but has passed its expiration date.',
+    },
+    SUPERSEDED: {
+      border: 'border-purple-300 bg-purple-50/70',
+      icon: <AlertTriangle className="h-12 w-12 text-purple-600" />,
+      title: 'Credential Superseded',
+      subtitle: 'This credential has been replaced by a newer issued credential.',
     },
     UNAVAILABLE: {
       border: 'border-slate-300 bg-slate-50',

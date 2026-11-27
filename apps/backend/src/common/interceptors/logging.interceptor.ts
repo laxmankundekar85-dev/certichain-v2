@@ -8,11 +8,8 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { Request } from 'express';
+import { getRequestContext } from '../utils/request-context';
 
-/**
- * LoggingInterceptor — logs every incoming request and its response time.
- * Format: [METHOD] /path → HTTP_STATUS (Xms)
- */
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
   private readonly logger = new Logger('HTTP');
@@ -21,15 +18,14 @@ export class LoggingInterceptor implements NestInterceptor {
     const req = context.switchToHttp().getRequest<Request>();
     const { method, url } = req;
     const start = Date.now();
+    const correlationId = getRequestContext()?.correlationId ?? '-';
 
     return next.handle().pipe(
       tap(() => {
-        const statusCode = context.switchToHttp().getResponse<{ statusCode: number }>()
-          .statusCode;
+        const statusCode = context.switchToHttp().getResponse<{ statusCode: number }>().statusCode;
         const duration = Date.now() - start;
-        this.logger.log(`${method} ${url} → ${statusCode} (${duration}ms)`);
+        this.logger.log(`[${correlationId}] ${method} ${url} → ${statusCode} (${duration}ms)`);
       }),
     );
   }
 }
-

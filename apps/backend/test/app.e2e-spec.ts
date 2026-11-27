@@ -43,6 +43,18 @@ describe('Health Endpoints (e2e)', () => {
     expect(res.body.data.message).toBe('pong');
   });
 
+  it('GET /api/health/live should return 200 live', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health/live').expect(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe('live');
+  });
+
+  it('GET /api/health/ready should return 200 when database is reachable', async () => {
+    const res = await request(app.getHttpServer()).get('/api/health/ready').expect(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe('ready');
+  });
+
   it('GET /api/health should return 200 when database is reachable', async () => {
     const res = await request(app.getHttpServer()).get('/api/health').expect(200);
     expect(res.body.success).toBe(true);

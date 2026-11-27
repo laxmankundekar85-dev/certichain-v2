@@ -293,5 +293,16 @@ export class BlockchainService {
       return false;
     }
   }
+
+  async getTransactionReceipt(txHash: string) {
+    try {
+      return await this.provider.getTransactionReceipt(txHash);
+    } catch (error) {
+      if (this.isNetworkError(error)) {
+        throw new ServiceUnavailableException('Blockchain RPC is currently unreachable');
+      }
+      return null;
+    }
+  }
 }
 

@@ -156,6 +156,53 @@ npx hardhat run scripts/deploy-sepolia.ts --network sepolia
 
 ---
 
+## CertiChain V3 — Phase 2: Advanced Credential Engine
+
+Phase 2 upgrades the certificate module into a reusable Credential Management Engine while keeping all V2 `/api/*` endpoints and the deployed V2 Sepolia contract (`0xD96Fe542Af78aFFF4F7e06a498BDF6D8CC801F0f`) intact:
+
+- **12+ Credential Types (`/api/v3/credential-types`)**: 12 built-in system types (`DEGREE`, `DIPLOMA`, `COURSE_COMPLETION`, `TRAINING`, `INTERNSHIP`, `ACHIEVEMENT`, `PROFESSIONAL_CERTIFICATION`, `ACADEMIC_TRANSCRIPT`, `PARTICIPATION`, `RESEARCH_PROJECT`, `SKILL_CREDENTIAL`, `CUSTOM`) plus institution-scoped custom types.
+- **Versioned Credential Template Builder (`/api/v3/templates`)**: Portrait/landscape layouts, custom primary/accent colors, logo & signature uploads, dynamic fields, PDF preview, and immutable published versions (editing a published/used template automatically forks a new draft version).
+- **Credential Schema Engine (`/api/v3/schemas`)**: Zod-validated dynamic schemas supporting 9 field types (`text`, `number`, `date`, `email`, `url`, `boolean`, `select`, `multiselect`, `textarea`) with versioned immutability and no executable code.
+- **Extended Credential Lifecycle (`/api/v3/credentials`)**: Enforced state transitions across `PENDING`, `ISSUED`, `ACTIVE`, `SUSPENDED`, `REINSTATED`, `REVOKED`, `EXPIRED`, `SUPERSEDED`, and `FAILED`, with expiry checks, superseding relationships, and append-only `CredentialStatusHistory`.
+
+See [Phase 2 Credential Engine Architecture](docs/architecture/phase2-credential-engine.md) for full details.
+
+---
+
+## CertiChain V3 — Phase 3: Bulk Credential Issuance & Issuer Management
+
+Phase 3 adds enterprise-grade **Authorized Issuer Management** and a **Bulk Credential Issuance Engine** under `/api/v3/issuers/*` and `/api/v3/batches/*`:
+
+- **Authorized Issuers & Invitations (`/api/v3/issuers`)**: Multi-issuer accounts per institution with granular credential-type permissions, single-use SHA-256 hashed invitation tokens with expiry/resend/revocation, suspension/reactivation/revocation, and Ethers.js v6 signed-challenge wallet ownership verification (no private keys ever stored).
+- **Bulk Credential Issuance (`/api/v3/batches`)**: Secure CSV/XLSX upload (`exceljs` with formula-injection neutralization), column mapping, row-by-row Zod schema & duplicate/conflict validation, inline error correction, controlled-concurrency BullMQ + Redis-fallback background worker, Phase 1 idempotency & on-chain reconciliation, live progress polling, safe retry/cancellation, and CSV/XLSX result reports.
+
+See [Phase 3 Bulk Issuance & Issuer Architecture](docs/architecture/phase3-bulk-and-issuers.md) for sequence diagrams and security details.
+
+---
+
+## CertiChain V3 — Phase 4: Blockchain Infrastructure & Smart Contract Upgrade
+
+Phase 4 introduces `CertiChainRegistryV3.sol` (`blockchain/contracts/CertiChainRegistryV3.sol`) alongside the preserved V2 Sepolia contract (`0xD96Fe542Af78aFFF4F7e06a498BDF6D8CC801F0f`):
+
+- **Multi-Institution & Multi-Issuer On-Chain RBAC:** `PLATFORM_ADMIN_ROLE`, `INSTITUTION_ADMIN_ROLE`, `AUTHORIZED_ISSUER_ROLE`, `PAUSER_ROLE` with strict institution ownership enforcement.
+- **Full On-Chain Lifecycle:** `ACTIVE`, `SUSPENDED`, `REVOKED`, `EXPIRED`, and `SUPERSEDED` with enforced state transitions and zero student PII on-chain.
+- **Domain-Separated Merkle Batch Anchoring:** `registerBatchRoot()` and `verifyBatchProof()` with `CERTICHAIN_V3_MERKLE_LEAF` double-hashed leaves and individual credential revocation checks.
+- **Event Indexer & V2/V3 Compatibility (`/api/v3/blockchain/*`):** Past-log recovery, `[txHash, logIndex]` idempotent deduplication, chain reorg rollback, and unified V2/V3/Merkle verification.
+
+See [Phase 4 Blockchain V3 Architecture](docs/architecture/phase4-blockchain-v3.md) for full details and deployment checklist.
+
+---
+
+## CertiChain V3 — Phase 5: W3C Verifiable Credentials, Employer Portal & Observability
+
+- **W3C Verifiable Credentials & IETF SD-JWT (`/api/v3/vc/*`):** Standards-based `VerifiableCredential` JSON-LD export with `Ed25519Signature2020` proofs, DID document (`/api/v3/vc/did-document`), and privacy-preserving SD-JWT selective disclosure share links (`/share/:token`).
+- **Employer Portal (`/api/v3/employer/*`):** Candidate consent requests, student approval/denial inbox, W3C VC & SD-JWT verification, and verification history.
+- **Observability & Notifications:** Prometheus metrics (`/api/metrics` via `prom-client`), `x-trace-id` correlation, V3 analytics intelligence (`/api/analytics/v3-intelligence`), and configurable SMTP email via `nodemailer`.
+
+See [Phase 5 Production & VC Architecture](docs/architecture/phase5-vc-observability-production.md).
+
+---
+
 ## Team
 
 | Member | Role |

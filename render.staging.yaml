@@ -1,0 +1,70 @@
+databases:
+  - name: certichain-staging-db
+    databaseName: certichain_staging
+    user: certichain_staging_user
+    plan: free
+
+services:
+  - type: web
+    name: certichain-backend-staging
+    runtime: docker
+    dockerfilePath: ./apps/backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/health/ping
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      - key: API_PREFIX
+        value: api
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: certichain-staging-db
+          property: connectionString
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: VC_ED25519_PRIVATE_KEY
+        sync: false
+      - key: METRICS_BEARER_TOKEN
+        sync: false
+      - key: SEPOLIA_RPC_URL
+        sync: false
+      - key: BLOCKCHAIN_RPC_URL
+        sync: false
+      - key: BLOCKCHAIN_NETWORK
+        value: sepolia
+      - key: CHAIN_ID
+        value: 11155111
+      - key: CONTRACT_ADDRESS
+        value: 0xD96Fe542Af78aFFF4F7e06a498BDF6D8CC801F0f
+      - key: CONTRACT_V2_ADDRESS
+        value: 0xD96Fe542Af78aFFF4F7e06a498BDF6D8CC801F0f
+      - key: CONTRACT_V3_ADDRESS
+        value: 0xA0F323A92cD539D4dCc50B21BAD9631e521DfFB5
+      - key: BLOCKCHAIN_SIGNER_PRIVATE_KEY
+        sync: false
+      - key: ISSUER_PRIVATE_KEY
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: 587
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: STORAGE_PROVIDER
+        value: local
+      - key: STORAGE_LOCAL_PATH
+        value: ./uploads
+

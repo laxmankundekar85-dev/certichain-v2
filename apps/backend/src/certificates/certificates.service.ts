@@ -2,11 +2,12 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ApprovalStatus,
+  BlockchainContractVersion,
   CertificateStatus,
   StorageProvider,
   TxStatus,
@@ -16,8 +17,9 @@ import { AuthUser } from '@certichain/shared-types';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { BlockchainService } from '../blockchain/blockchain.service';
+import { BlockchainV3Service } from '../blockchain-v3/blockchain-v3.service';
 import { AuditService } from '../audit/audit.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { CertificateIssuanceJobService } from '../jobs/certificate-issuance.service';
 import { computeSha256Hex } from '../common/utils/sha256.util';
 import { generateCertificateId } from '../common/utils/idgen.util';
 import { PdfService } from './pdf/pdf.service';
@@ -26,16 +28,15 @@ import { IssueCertificateDto } from './dto/issue-certificate.dto';
 
 @Injectable()
 export class CertificatesService {
-  private readonly logger = new Logger(CertificatesService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly blockchain: BlockchainService,
     private readonly audit: AuditService,
-    private readonly notifications: NotificationsService,
+    private readonly issuanceJobs: CertificateIssuanceJobService,
     private readonly pdfService: PdfService,
     private readonly qrService: QrService,
+    @Optional() private readonly blockchainV3?: BlockchainV3Service,
   ) {}
 
   async issue(dto: IssueCertificateDto, admin: AuthUser) {
@@ -67,7 +68,7 @@ export class CertificatesService {
     const verificationUrl = this.qrService.getVerificationUrl(certificateId);
     const qrBuffer = await this.qrService.generateQrBuffer(certificateId);
     const qrStorageKey = `qr/${certificateId}.png`;
-    await this.storage.saveFile(qrStorageKey, qrBuffer);
+    await this.storage.saveFile(qrStorageKey, qrBuffer, 'image/png');
 
     const issueDate = new Date(dto.issueDate);
     const pdfBuffer = await this.pdfService.generateCertificatePdf({
@@ -86,7 +87,10 @@ export class CertificatesService {
 
     const certificateHash = computeSha256Hex(pdfBuffer);
     const pdfStorageKey = `pdfs/${certificateId}.pdf`;
-    await this.storage.saveFile(pdfStorageKey, pdfBuffer);
+    await this.storage.saveFile(pdfStorageKey, pdfBuffer, 'application/pdf');
+    const storageProvider =
+      this.storage.getActiveProvider() === 's3' ? StorageProvider.S3 : StorageProvider.LOCAL;
+    const idempotencyKey = `issue:${certificateId}`;
 
     const created = await this.prisma.$transaction(async tx => {
       const cert = await tx.certificate.create({
@@ -100,7 +104,7 @@ export class CertificatesService {
           issueDate,
           certificateHash,
           storageKey: pdfStorageKey,
-          storageProvider: StorageProvider.LOCAL,
+          storageProvider,
           qrCodeUrl: qrStorageKey,
           status: CertificateStatus.PENDING,
         },
@@ -110,6 +114,7 @@ export class CertificatesService {
         data: {
           certificateId: cert.id,
           txStatus: TxStatus.PENDING,
+          idempotencyKey,
           network: this.blockchain.getNetworkName(),
           contractAddress: this.blockchain.getContractAddress(),
         },
@@ -118,19 +123,17 @@ export class CertificatesService {
       return { cert, certTx };
     });
 
-    // Dispatch async blockchain registration without blocking HTTP response
-    setImmediate(() => {
-      void this.processBlockchainIssuance(
-        created.cert.id,
-        created.certTx.id,
-        certificateId,
-        certificateHash,
-        institution.id,
-        institution.name,
-        institution.walletAddress,
-        admin.id,
-        student.user.email,
-      );
+    await this.issuanceJobs.enqueue({
+      certDbId: created.cert.id,
+      txDbId: created.certTx.id,
+      certificateId,
+      certificateHash,
+      institutionId: institution.id,
+      institutionName: institution.name,
+      walletAddress: institution.walletAddress,
+      actorUserId: admin.id,
+      studentEmail: student.user.email,
+      idempotencyKey,
     });
 
     return {
@@ -141,97 +144,6 @@ export class CertificatesService {
       txStatus: TxStatus.PENDING,
       message: 'Certificate PDF generated and queued for blockchain registration.',
     };
-  }
-
-  private async processBlockchainIssuance(
-    certDbId: string,
-    txDbId: string,
-    certificateId: string,
-    certificateHash: string,
-    institutionId: string,
-    institutionName: string,
-    walletAddress: string | null,
-    actorUserId: string,
-    studentEmail: string,
-  ): Promise<void> {
-    try {
-      if (!this.blockchain.isConfigured()) {
-        throw new Error('Smart contract address is not configured in CONTRACT_ADDRESS');
-      }
-
-      // Ensure institution is authorized on-chain (idempotent)
-      await this.blockchain.ensureInstitutionAuthorized(
-        institutionId,
-        institutionName,
-        walletAddress,
-      );
-
-      const receipt = await this.blockchain.issueCertificate(
-        certificateId,
-        certificateHash,
-        institutionId,
-        async txHash => {
-          await this.prisma.certificateTransaction.update({
-            where: { id: txDbId },
-            data: {
-              txHash,
-              txStatus: TxStatus.SUBMITTED,
-              submittedAt: new Date(),
-            },
-          });
-        },
-      );
-
-      await this.prisma.$transaction([
-        this.prisma.certificateTransaction.update({
-          where: { id: txDbId },
-          data: {
-            txHash: receipt.txHash,
-            txStatus: TxStatus.CONFIRMED,
-            blockNumber: BigInt(receipt.blockNumber),
-            gasUsed: BigInt(receipt.gasUsed),
-            contractAddress: receipt.contractAddress,
-            network: receipt.network,
-            confirmedAt: new Date(),
-          },
-        }),
-        this.prisma.certificate.update({
-          where: { id: certDbId },
-          data: { status: CertificateStatus.ACTIVE },
-        }),
-      ]);
-
-      await this.audit.log({
-        actorUserId,
-        action: 'CERTIFICATE_ISSUED',
-        entityType: 'Certificate',
-        entityId: certDbId,
-        metadata: { certificateId, txHash: receipt.txHash, blockNumber: receipt.blockNumber },
-      });
-
-      await this.notifications.send({
-        recipientEmail: studentEmail,
-        subject: `New Academic Certificate Issued (${certificateId})`,
-        message: `Your certificate for ${institutionName} has been confirmed on the blockchain.`,
-      });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Blockchain issuance failed for ${certificateId}: ${errorMessage}`);
-
-      await this.prisma.$transaction([
-        this.prisma.certificateTransaction.update({
-          where: { id: txDbId },
-          data: {
-            txStatus: TxStatus.FAILED,
-            errorMessage,
-          },
-        }),
-        this.prisma.certificate.update({
-          where: { id: certDbId },
-          data: { status: CertificateStatus.FAILED },
-        }),
-      ]);
-    }
   }
 
   async findAll(requester: AuthUser, status?: CertificateStatus) {
@@ -340,11 +252,17 @@ export class CertificatesService {
       throw new BadRequestException('Certificate is already revoked');
     }
 
-    if (cert.status !== CertificateStatus.ACTIVE) {
-      throw new BadRequestException('Only ACTIVE certificates can be revoked');
+    if (
+      cert.status !== CertificateStatus.ACTIVE &&
+      cert.status !== CertificateStatus.REINSTATED
+    ) {
+      throw new BadRequestException('Only ACTIVE or REINSTATED certificates can be revoked');
     }
 
-    const receipt = await this.blockchain.revokeCertificate(cert.certificateId, reason);
+    const receipt =
+      cert.contractVersion === BlockchainContractVersion.V3 && this.blockchainV3?.isV3Configured()
+        ? await this.blockchainV3.revokeCredential(cert.certificateId, reason)
+        : await this.blockchain.revokeCertificate(cert.certificateId, reason);
 
     await this.prisma.$transaction([
       this.prisma.revocationLog.create({
@@ -383,7 +301,10 @@ export class CertificatesService {
     requester: AuthUser,
   ) {
     if (requester.role === UserRole.SUPER_ADMIN) return;
-    if (requester.role === UserRole.INSTITUTION_ADMIN) {
+    if (
+      requester.role === UserRole.INSTITUTION_ADMIN ||
+      requester.role === UserRole.AUTHORIZED_ISSUER
+    ) {
       if (cert.institutionId !== requester.institutionId) {
         throw new ForbiddenException('Access denied to another institution certificate');
       }
@@ -393,7 +314,9 @@ export class CertificatesService {
       if (cert.studentId !== requester.studentId) {
         throw new ForbiddenException('You can only access your own certificates');
       }
+      return;
     }
+    throw new ForbiddenException('Access denied to certificate');
   }
 }
 

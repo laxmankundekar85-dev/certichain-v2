@@ -44,6 +44,23 @@ describe('HealthController', () => {
     expect(typeof result.timestamp).toBe('string');
   });
 
+  it('should return live status from getLive()', () => {
+    const result = controller.getLive();
+    expect(result.status).toBe('live');
+    expect(typeof result.uptime).toBe('number');
+  });
+
+  it('should return 200 ready when database succeeds', async () => {
+    prismaService.$queryRaw.mockResolvedValueOnce([{ '?column?': 1 }]);
+    const statusMock = jest.fn();
+    const res = { status: statusMock } as unknown as Response;
+
+    const result = await controller.getReady(res);
+    expect(statusMock).toHaveBeenCalledWith(HttpStatus.OK);
+    expect(result.success).toBe(true);
+    expect(result.data.status).toBe('ready');
+  });
+
   it('should return 200 and connected database status when DB succeeds', async () => {
     prismaService.$queryRaw.mockResolvedValueOnce([{ '?column?': 1 }]);
     const statusMock = jest.fn();

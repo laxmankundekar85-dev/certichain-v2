@@ -25,6 +25,8 @@ services:
         fromDatabase:
           name: certichain-db
           property: connectionString
+      - key: REDIS_URL
+        sync: false
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET

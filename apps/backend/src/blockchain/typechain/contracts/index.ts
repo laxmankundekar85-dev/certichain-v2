@@ -4,3 +4,4 @@
 import type * as interfaces from "./interfaces";
 export type { interfaces };
 export type { CertiChainRegistry } from "./CertiChainRegistry";
+export type { CertiChainRegistryV3 } from "./CertiChainRegistryV3";

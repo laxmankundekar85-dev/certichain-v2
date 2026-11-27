@@ -15,19 +15,51 @@ export interface CertificatePdfData {
   qrBuffer: Buffer;
 }
 
+export interface TemplatedPdfData extends CertificatePdfData {
+  layout?: 'LANDSCAPE' | 'PORTRAIT';
+  primaryColor?: string;
+  accentColor?: string;
+  footerText?: string | null;
+  expiresAt?: Date | null;
+  logoBuffer?: Buffer | null;
+  signatureBuffer?: Buffer | null;
+  dynamicFields?: Array<{ label: string; value: string }>;
+}
+
 @Injectable()
 export class PdfService {
+  /**
+   * Preserved V2 certificate generator.
+   */
   async generateCertificatePdf(data: CertificatePdfData): Promise<Buffer> {
+    return this.generateTemplatedPdf({
+      ...data,
+      layout: 'LANDSCAPE',
+      primaryColor: '#312e81',
+      accentColor: '#4f46e5',
+    });
+  }
+
+  /**
+   * V3 Templated Credential PDF Generator.
+   * Supports PORTRAIT and LANDSCAPE layouts, custom branding colors,
+   * institution logo, authorized signature image, dynamic fields, and expiry date.
+   */
+  async generateTemplatedPdf(data: TemplatedPdfData): Promise<Buffer> {
+    const isPortrait = data.layout === 'PORTRAIT';
+    const primary = data.primaryColor || '#312e81';
+    const accent = data.accentColor || '#4f46e5';
+
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({
         size: 'A4',
-        layout: 'landscape',
+        layout: isPortrait ? 'portrait' : 'landscape',
         margin: 40,
         info: {
-          Title: `Academic Certificate - ${data.certificateId}`,
+          Title: `Academic Credential - ${data.certificateId}`,
           Author: data.institutionName,
           Subject: `${data.certificateType} - ${data.courseName}`,
-          Creator: 'CertiChain V2',
+          Creator: 'CertiChain V3',
         },
       });
 
@@ -43,175 +75,216 @@ export class PdfService {
       doc.rect(0, 0, pageWidth, pageHeight).fill('#fdfdff');
       doc
         .lineWidth(3)
-        .strokeColor('#312e81')
+        .strokeColor(primary)
         .rect(20, 20, pageWidth - 40, pageHeight - 40)
         .stroke();
       doc
         .lineWidth(1)
-        .strokeColor('#6366f1')
+        .strokeColor(accent)
         .rect(28, 28, pageWidth - 56, pageHeight - 56)
         .stroke();
 
-      // Header - Institution
+      let cursorY = 48;
+
+      if (data.logoBuffer) {
+        try {
+          doc.image(data.logoBuffer, pageWidth / 2 - 28, cursorY, { fit: [56, 56] });
+          cursorY += 64;
+        } catch {
+          // Ignore invalid image buffer gracefully
+        }
+      }
+
       doc
-        .fillColor('#312e81')
+        .fillColor(primary)
         .font('Helvetica-Bold')
-        .fontSize(24)
-        .text(data.institutionName.toUpperCase(), 60, 58, {
-          width: pageWidth - 120,
+        .fontSize(isPortrait ? 20 : 24)
+        .text(data.institutionName.toUpperCase(), 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
+      cursorY += 30;
       doc
         .fillColor('#64748b')
         .font('Helvetica')
         .fontSize(10)
-        .text(data.institutionEmail, 60, 88, {
-          width: pageWidth - 120,
+        .text(data.institutionEmail, 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
-      // Divider
+      cursorY += 22;
       doc
-        .moveTo(180, 112)
-        .lineTo(pageWidth - 180, 112)
+        .moveTo(isPortrait ? 100 : 180, cursorY)
+        .lineTo(pageWidth - (isPortrait ? 100 : 180), cursorY)
         .lineWidth(1.5)
         .strokeColor('#c7d2fe')
         .stroke();
 
-      // Certificate title
+      cursorY += 18;
       const formattedType = data.certificateType.replace(/_/g, ' ');
       doc
-        .fillColor('#4f46e5')
+        .fillColor(accent)
         .font('Helvetica-Bold')
-        .fontSize(14)
-        .text(`CERTIFICATE OF ${formattedType}`, 60, 132, {
-          width: pageWidth - 120,
+        .fontSize(13)
+        .text(`CERTIFICATE OF ${formattedType}`, 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
           characterSpacing: 2,
         });
 
-      // Body text
+      cursorY += 34;
       doc
         .fillColor('#475569')
         .font('Helvetica')
-        .fontSize(13)
-        .text('This is to certify that', 60, 170, {
-          width: pageWidth - 120,
+        .fontSize(12)
+        .text('This is to certify that', 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
-      // Student Name
+      cursorY += 24;
       doc
         .fillColor('#0f172a')
         .font('Helvetica-Bold')
-        .fontSize(30)
-        .text(data.studentName, 60, 198, {
-          width: pageWidth - 120,
+        .fontSize(isPortrait ? 24 : 28)
+        .text(data.studentName, 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
+      cursorY += 34;
       doc
         .fillColor('#64748b')
         .font('Helvetica')
         .fontSize(11)
-        .text(`Student ID: ${data.studentNumber}`, 60, 236, {
-          width: pageWidth - 120,
+        .text(`Student / Recipient ID: ${data.studentNumber}`, 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
+      cursorY += 26;
       doc
         .fillColor('#475569')
         .font('Helvetica')
-        .fontSize(13)
-        .text('has successfully completed the academic requirements for', 60, 266, {
-          width: pageWidth - 120,
+        .fontSize(12)
+        .text('has successfully fulfilled the requirements for', 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
-      // Course Name
+      cursorY += 24;
       doc
-        .fillColor('#312e81')
+        .fillColor(primary)
         .font('Helvetica-Bold')
-        .fontSize(20)
-        .text(data.courseName, 60, 294, {
-          width: pageWidth - 120,
+        .fontSize(isPortrait ? 17 : 20)
+        .text(data.courseName, 50, cursorY, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
+      cursorY += 28;
       if (data.grade) {
         doc
           .fillColor('#334155')
           .font('Helvetica-Bold')
-          .fontSize(13)
-          .text(`Grade / Distinction: ${data.grade}`, 60, 326, {
-            width: pageWidth - 120,
+          .fontSize(12)
+          .text(`Grade / Distinction: ${data.grade}`, 50, cursorY, {
+            width: pageWidth - 100,
             align: 'center',
           });
+        cursorY += 22;
       }
 
-      // Footer section: Issue Date, Signature, QR Code
-      const footerY = pageHeight - 165;
+      // Render dynamic custom fields if present
+      if (data.dynamicFields && data.dynamicFields.length > 0) {
+        cursorY += 6;
+        for (const field of data.dynamicFields.slice(0, 6)) {
+          doc
+            .fillColor('#334155')
+            .font('Helvetica')
+            .fontSize(10)
+            .text(`${field.label}: ${field.value}`, 70, cursorY, {
+              width: pageWidth - 140,
+              align: 'center',
+            });
+          cursorY += 15;
+        }
+      }
 
-      // Left: Issue Date & Certificate ID
+      // Footer section
+      const footerY = pageHeight - 165;
       const formattedDate = data.issueDate.toISOString().split('T')[0];
+
       doc
         .fillColor('#334155')
         .font('Helvetica-Bold')
-        .fontSize(11)
-        .text('Issue Date', 70, footerY + 20)
-        .font('Helvetica')
-        .text(formattedDate, 70, footerY + 36)
-        .font('Helvetica-Bold')
-        .text('Certificate ID', 70, footerY + 62)
-        .font('Courier')
         .fontSize(10)
-        .text(data.certificateId, 70, footerY + 78);
+        .text('Issue Date', 65, footerY + 12)
+        .font('Helvetica')
+        .text(formattedDate, 65, footerY + 26);
+
+      if (data.expiresAt) {
+        doc
+          .font('Helvetica-Bold')
+          .text('Valid Until', 65, footerY + 46)
+          .font('Helvetica')
+          .text(data.expiresAt.toISOString().split('T')[0], 65, footerY + 60);
+      }
+
+      doc
+        .font('Helvetica-Bold')
+        .text('Credential ID', 65, footerY + (data.expiresAt ? 80 : 54))
+        .font('Courier')
+        .fontSize(9)
+        .text(data.certificateId, 65, footerY + (data.expiresAt ? 94 : 68));
 
       // Center: Authorized Signature
-      const sigX = pageWidth / 2 - 90;
+      const sigX = pageWidth / 2 - 85;
+      if (data.signatureBuffer) {
+        try {
+          doc.image(data.signatureBuffer, sigX + 35, footerY + 14, { fit: [100, 44] });
+        } catch {
+          // Ignore invalid image buffer gracefully
+        }
+      }
       doc
-        .moveTo(sigX, footerY + 68)
-        .lineTo(sigX + 180, footerY + 68)
+        .moveTo(sigX, footerY + 66)
+        .lineTo(sigX + 170, footerY + 66)
         .lineWidth(1)
         .strokeColor('#64748b')
         .stroke();
       doc
         .fillColor('#334155')
         .font('Helvetica-Bold')
-        .fontSize(11)
-        .text('Authorized Signatory', sigX, footerY + 76, {
-          width: 180,
-          align: 'center',
-        })
+        .fontSize(10)
+        .text('Authorized Signatory', sigX, footerY + 74, { width: 170, align: 'center' })
         .font('Helvetica')
         .fontSize(9)
         .fillColor('#64748b')
-        .text(data.institutionName, sigX, footerY + 92, {
-          width: 180,
-          align: 'center',
-        });
+        .text(data.institutionName, sigX, footerY + 89, { width: 170, align: 'center' });
 
       // Right: QR Code
-      const qrSize = 95;
-      const qrX = pageWidth - 165;
+      const qrSize = 90;
+      const qrX = pageWidth - 155;
       doc.image(data.qrBuffer, qrX, footerY, { width: qrSize, height: qrSize });
       doc
         .fillColor('#64748b')
         .font('Helvetica')
         .fontSize(8)
-        .text('Scan to verify on blockchain', qrX - 15, footerY + qrSize + 4, {
-          width: qrSize + 30,
+        .text('Scan to verify', qrX - 10, footerY + qrSize + 4, {
+          width: qrSize + 20,
           align: 'center',
         });
 
-      // Bottom verification URL
+      const footerNote = data.footerText || `Verify at: ${data.verificationUrl}`;
       doc
         .fillColor('#94a3b8')
         .font('Helvetica')
         .fontSize(8)
-        .text(`Verify at: ${data.verificationUrl}`, 60, pageHeight - 44, {
-          width: pageWidth - 120,
+        .text(footerNote, 50, pageHeight - 42, {
+          width: pageWidth - 100,
           align: 'center',
         });
 
@@ -219,4 +292,3 @@ export class PdfService {
     });
   }
 }
-

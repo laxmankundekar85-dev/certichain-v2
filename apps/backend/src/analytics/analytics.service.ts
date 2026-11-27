@@ -121,6 +121,38 @@ export class AnalyticsService {
     };
   }
 
+  async getV3Intelligence(institutionId?: string) {
+    const certWhere = institutionId ? { institutionId } : {};
+    const batchWhere = institutionId ? { institutionId } : {};
+
+    const [statusGroups, verificationGroups, batchCount, issuerCount, shareCount] =
+      await Promise.all([
+        this.prisma.certificate.groupBy({
+          by: ['status'],
+          where: certWhere,
+          _count: { status: true },
+        }),
+        this.prisma.verificationLog.groupBy({
+          by: ['verificationResult'],
+          _count: { verificationResult: true },
+        }),
+        this.prisma.credentialBatch.count({ where: batchWhere }),
+        this.prisma.issuer.count({ where: institutionId ? { institutionId } : {} }),
+        this.prisma.credentialShareToken.count(),
+      ]);
+
+    return {
+      statusBreakdown: statusGroups.map(g => ({ status: g.status, count: g._count.status })),
+      verificationBreakdown: verificationGroups.map(g => ({
+        result: g.verificationResult,
+        count: g._count.verificationResult,
+      })),
+      totalBatches: batchCount,
+      totalIssuers: issuerCount,
+      totalSelectiveShares: shareCount,
+    };
+  }
+
   private buildTrend(dates: Date[]) {
     const counts = new Map<string, number>();
     for (const date of dates) {

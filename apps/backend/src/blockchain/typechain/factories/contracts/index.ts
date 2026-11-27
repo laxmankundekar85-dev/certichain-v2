@@ -3,3 +3,4 @@
 /* eslint-disable */
 export * as interfaces from "./interfaces";
 export { CertiChainRegistry__factory } from "./CertiChainRegistry__factory";
+export { CertiChainRegistryV3__factory } from "./CertiChainRegistryV3__factory";

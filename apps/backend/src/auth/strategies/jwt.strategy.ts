@@ -29,6 +29,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       where: { id: payload.sub },
       include: {
         adminMapping: { select: { institutionId: true } },
+        issuerProfile: { select: { id: true, institutionId: true, status: true } },
         studentProfile: { select: { id: true, institutionId: true } },
       },
     });
@@ -43,8 +44,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       email: user.email,
       role: user.role,
       isActive: user.isActive,
-      institutionId: user.adminMapping?.institutionId ?? user.studentProfile?.institutionId,
+      institutionId:
+        user.adminMapping?.institutionId ??
+        user.issuerProfile?.institutionId ??
+        user.studentProfile?.institutionId,
       studentId: user.studentProfile?.id,
+      issuerId: user.issuerProfile?.id,
+      issuerStatus: user.issuerProfile?.status,
     };
   }
 }

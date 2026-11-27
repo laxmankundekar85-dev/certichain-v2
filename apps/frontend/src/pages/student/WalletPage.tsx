@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
-import { Download, QrCode, Copy, ExternalLink, Wallet } from 'lucide-react';
+import { Download, QrCode, Copy, ExternalLink, Wallet, History } from 'lucide-react';
 import { toast } from 'sonner';
 import { certificatesService } from '@/services/certificates.service';
+import { v3CredentialsService } from '@/services/v3-credentials.service';
 import type { Certificate } from '@certichain/shared-types';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { LoadingSkeleton } from '@/components/common/LoadingSkeleton';
@@ -11,10 +12,23 @@ import { EmptyState } from '@/components/common/EmptyState';
 
 export default function StudentWalletPage() {
   const [qrCert, setQrCert] = useState<Certificate | null>(null);
+  const [detailCertId, setDetailCertId] = useState<string | null>(null);
 
   const { data: certs, isLoading } = useQuery({
     queryKey: ['certificates', 'student'],
     queryFn: () => certificatesService.getAll(),
+  });
+
+  const { data: lifecycle } = useQuery({
+    queryKey: ['v3', 'lifecycle', detailCertId],
+    queryFn: () => v3CredentialsService.getLifecycle(detailCertId!),
+    enabled: Boolean(detailCertId),
+  });
+
+  const { data: history } = useQuery({
+    queryKey: ['v3', 'history', detailCertId],
+    queryFn: () => v3CredentialsService.getHistory(detailCertId!),
+    enabled: Boolean(detailCertId),
   });
 
   const getVerifyUrl = (certId: string) => `${window.location.origin}/verify/${certId}`;
@@ -29,7 +43,7 @@ export default function StudentWalletPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Digital Certificate Wallet</h1>
         <p className="text-sm text-muted-foreground">
-          Download official PDFs, display verification QR codes, and share proof links with employers.
+          Download official PDFs, inspect credential lifecycle history, display QR codes, and share proof links.
         </p>
       </div>
 
@@ -81,14 +95,21 @@ export default function StudentWalletPage() {
                   onClick={() => certificatesService.downloadPdf(cert.id, cert.certificateId)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-certichain-600 px-3 py-2 text-xs font-medium text-white hover:bg-certichain-500"
                 >
-                  <Download className="h-3.5 w-3.5" /> Download PDF
+                  <Download className="h-3.5 w-3.5" /> PDF
                 </button>
                 <button
                   type="button"
                   onClick={() => setQrCert(cert)}
                   className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium hover:bg-slate-50"
                 >
-                  <QrCode className="h-3.5 w-3.5" /> QR Code
+                  <QrCode className="h-3.5 w-3.5" /> QR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailCertId(cert.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium hover:bg-slate-50"
+                >
+                  <History className="h-3.5 w-3.5" /> Lifecycle
                 </button>
                 <button
                   type="button"
@@ -129,7 +150,59 @@ export default function StudentWalletPage() {
           </div>
         </div>
       )}
+
+      {detailCertId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Credential Lifecycle &amp; History</h3>
+              {lifecycle && <StatusBadge status={lifecycle.databaseStatus} />}
+            </div>
+
+            {lifecycle?.expiresAt && (
+              <p className="text-xs text-slate-600">
+                <strong>Expires At:</strong> {new Date(lifecycle.expiresAt).toISOString().split('T')[0]}
+              </p>
+            )}
+            {lifecycle?.supersededBy && lifecycle.supersededBy.length > 0 && (
+              <div className="rounded-lg border border-purple-200 bg-purple-50 p-3 text-xs">
+                <strong>Replaced by newer credential:</strong>{' '}
+                <span className="font-mono">{lifecycle.supersededBy[0]?.certificateId}</span>
+              </div>
+            )}
+            {lifecycle?.supersedes && lifecycle.supersedes.length > 0 && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs">
+                <strong>Supersedes previous credential:</strong>{' '}
+                <span className="font-mono">{lifecycle.supersedes[0]?.certificateId}</span>
+              </div>
+            )}
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {!history || history.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No V3 lifecycle events recorded.</p>
+              ) : (
+                history.map(h => (
+                  <div key={h.id} className="rounded-lg border p-2.5 text-xs">
+                    <div className="flex justify-between font-semibold">
+                      <span>{h.previousStatus} → {h.newStatus}</span>
+                      <span className="text-slate-500">{new Date(h.createdAt).toLocaleString()}</span>
+                    </div>
+                    <p className="mt-0.5 text-slate-600">{h.reason}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setDetailCertId(null)}
+              className="w-full rounded-lg bg-slate-900 py-2 text-sm text-white"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-

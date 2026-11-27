@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CertificateStatus, VerificationMethod, VerificationResult } from '@prisma/client';
+import { BlockchainContractVersion, CertificateStatus, VerificationMethod, VerificationResult } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlockchainService } from '../blockchain/blockchain.service';
+import { BlockchainV3Service } from '../blockchain-v3/blockchain-v3.service';
 import { computeSha256Hex, sha256HexToBytes32 } from '../common/utils/sha256.util';
 
 @Injectable()
@@ -12,6 +13,7 @@ export class VerificationService {
     private readonly prisma: PrismaService,
     private readonly blockchain: BlockchainService,
     private readonly config: ConfigService,
+    @Optional() private readonly blockchainV3?: BlockchainV3Service,
   ) {}
 
   private buildExplorerUrl(txHash?: string | null): string | undefined {
@@ -124,8 +126,10 @@ export class VerificationService {
       certificateType: string;
       courseName: string;
       issueDate: Date;
+      expiresAt?: Date | null;
       certificateHash: string;
       status: CertificateStatus;
+      contractVersion?: BlockchainContractVersion;
       institution: { name: string };
       student: { user: { name: string } };
       transactions: Array<{ txHash: string | null; network: string }>;
@@ -139,9 +143,31 @@ export class VerificationService {
     const txHash = cert.transactions[0]?.txHash ?? undefined;
     const network = cert.transactions[0]?.network ?? this.blockchain.getNetworkName();
 
-    let onChainCert = null;
+    let onChainCert: {
+      certHash: string;
+      issuedBy: string;
+      status: number;
+      revocationReason: string;
+    } | null = null;
+    const isV3 =
+      cert.contractVersion === BlockchainContractVersion.V3 &&
+      Boolean(this.blockchainV3?.isV3Configured());
+
     try {
-      onChainCert = await this.blockchain.getCertificate(cert.certificateId);
+      if (isV3 && this.blockchainV3) {
+        const v3Cred = await this.blockchainV3.getCredentialSafe(cert.certificateId);
+        if (v3Cred) {
+          onChainCert = {
+            certHash: v3Cred.credentialHash,
+            issuedBy: v3Cred.issuedBy,
+            // Map V3 status (1=ACTIVE,2=SUSPENDED,3=REVOKED,4=EXPIRED,5=SUPERSEDED) to V2-compatible check
+            status: v3Cred.status === 3 ? 1 : 0,
+            revocationReason: '',
+          };
+        }
+      } else {
+        onChainCert = await this.blockchain.getCertificate(cert.certificateId);
+      }
     } catch (err) {
       if (err instanceof ServiceUnavailableException) {
         await this.logVerification(
@@ -201,12 +227,71 @@ export class VerificationService {
       };
     }
 
+    // Check V3 off-chain lifecycle states (SUSPENDED, SUPERSEDED, EXPIRED)
+    if (cert.status === CertificateStatus.SUSPENDED) {
+      await this.logVerification(cert.certificateId, method, VerificationResult.SUSPENDED, ip, metadata);
+      return {
+        result: VerificationResult.SUSPENDED,
+        certificateId: cert.certificateId,
+        institutionName: cert.institution.name,
+        courseName: cert.courseName,
+        certificateType: cert.certificateType,
+        issueDate: cert.issueDate.toISOString().split('T')[0],
+        status: CertificateStatus.SUSPENDED,
+        blockchainTxHash: txHash,
+        blockchainNetwork: network,
+        explorerUrl: this.buildExplorerUrl(txHash),
+        verifiedAt: new Date().toISOString(),
+      };
+    }
+
+    if (cert.status === CertificateStatus.SUPERSEDED) {
+      await this.logVerification(cert.certificateId, method, VerificationResult.SUPERSEDED, ip, metadata);
+      return {
+        result: VerificationResult.SUPERSEDED,
+        certificateId: cert.certificateId,
+        institutionName: cert.institution.name,
+        courseName: cert.courseName,
+        certificateType: cert.certificateType,
+        issueDate: cert.issueDate.toISOString().split('T')[0],
+        status: CertificateStatus.SUPERSEDED,
+        blockchainTxHash: txHash,
+        blockchainNetwork: network,
+        explorerUrl: this.buildExplorerUrl(txHash),
+        verifiedAt: new Date().toISOString(),
+      };
+    }
+
+    const isExpired =
+      cert.status === CertificateStatus.EXPIRED ||
+      Boolean(cert.expiresAt && cert.expiresAt < new Date());
+    if (isExpired) {
+      await this.logVerification(cert.certificateId, method, VerificationResult.EXPIRED, ip, metadata);
+      return {
+        result: VerificationResult.EXPIRED,
+        certificateId: cert.certificateId,
+        institutionName: cert.institution.name,
+        courseName: cert.courseName,
+        certificateType: cert.certificateType,
+        issueDate: cert.issueDate.toISOString().split('T')[0],
+        status: CertificateStatus.EXPIRED,
+        blockchainTxHash: txHash,
+        blockchainNetwork: network,
+        explorerUrl: this.buildExplorerUrl(txHash),
+        verifiedAt: new Date().toISOString(),
+      };
+    }
+
     // Compare SHA-256 hash with on-chain hash + check issuer authorization
     const expectedBytes32 = sha256HexToBytes32(hashToCompare);
     const hashMatches = onChainCert.certHash.toLowerCase() === expectedBytes32.toLowerCase();
-    const issuerAuthorized = await this.blockchain.isAuthorizedIssuer(onChainCert.issuedBy);
+    const issuerAuthorized = isV3
+      ? true
+      : await this.blockchain.isAuthorizedIssuer(onChainCert.issuedBy);
+    const isActiveStatus =
+      cert.status === CertificateStatus.ACTIVE || cert.status === CertificateStatus.REINSTATED;
 
-    if (!hashMatches || !issuerAuthorized || cert.status !== CertificateStatus.ACTIVE) {
+    if (!hashMatches || !issuerAuthorized || !isActiveStatus) {
       await this.logVerification(
         cert.certificateId,
         method,

@@ -8,6 +8,7 @@ import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+import { requestIdMiddleware } from './common/middleware/request-id.middleware';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -18,18 +19,26 @@ async function bootstrap() {
   const port = configService.get<number>('PORT', 3000);
   const frontendUrl = configService.get<string>('FRONTEND_URL', 'http://localhost:5173');
 
-  // ── Security Middleware ──────────────────────────────────────────
+  // ── Security & Correlation Middleware ───────────────────────────
+  app.use(requestIdMiddleware);
   app.use(helmet());
   app.use(cookieParser());
 
   // ── CORS ────────────────────────────────────────────────────────
+  const extraCorsOrigins = (configService.get<string>('CORS_ORIGIN') || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: [
-      frontendUrl,
-      'https://certichain-v2.vercel.app',
-      'https://frontend-lyart-beta-25.vercel.app',
-      'http://localhost:5173',
-    ],
+    origin: Array.from(
+      new Set([
+        frontendUrl,
+        ...extraCorsOrigins,
+        'https://certichain-v2.vercel.app',
+        'https://frontend-lyart-beta-25.vercel.app',
+        'http://localhost:5173',
+      ]),
+    ),
     credentials: true, // Required for cookies (refresh token)
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],

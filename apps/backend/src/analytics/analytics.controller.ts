@@ -25,5 +25,14 @@ export class AnalyticsController {
   getInstitution(@CurrentUser() user: AuthUser) {
     return this.analyticsService.getInstitutionAnalytics(user.institutionId);
   }
+
+  @Get('v3-intelligence')
+  @Roles(UserRole.SUPER_ADMIN, UserRole.INSTITUTION_ADMIN)
+  @ApiOperation({ summary: 'Get V3 credential lifecycle, verification, and batch intelligence' })
+  getV3Intelligence(@CurrentUser() user: AuthUser) {
+    return this.analyticsService.getV3Intelligence(
+      user.role === UserRole.SUPER_ADMIN ? undefined : user.institutionId,
+    );
+  }
 }
 

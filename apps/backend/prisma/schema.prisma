@@ -19,7 +19,9 @@ datasource db {
 enum UserRole {
   SUPER_ADMIN
   INSTITUTION_ADMIN
+  AUTHORIZED_ISSUER
   STUDENT
+  EMPLOYER
 }
 
 enum ApprovalStatus {
@@ -38,8 +40,13 @@ enum CertificateType {
 
 enum CertificateStatus {
   PENDING    // Certificate created, blockchain tx not yet confirmed
+  ISSUED     // Issued off-chain / awaiting activation
   ACTIVE     // Blockchain confirmed, available to student
-  REVOKED    // Certificate revoked on-chain
+  SUSPENDED  // Temporarily suspended pending review
+  REINSTATED // Reinstated after suspension
+  REVOKED    // Certificate permanently revoked
+  EXPIRED    // Past expiry date
+  SUPERSEDED // Replaced by a newer credential
   FAILED     // Blockchain submission failed permanently
 }
 
@@ -60,12 +67,100 @@ enum VerificationResult {
   VERIFIED    // Hash matches, cert active, issuer authorized
   INVALID     // No matching cert, or hash mismatch
   REVOKED     // Certificate was issued but later revoked
+  SUSPENDED   // Certificate is temporarily suspended
+  EXPIRED     // Certificate is past its expiry date
+  SUPERSEDED  // Certificate was replaced by a newer credential
   UNAVAILABLE // Blockchain or infrastructure unreachable
+}
+
+enum TemplateStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum TemplateLayout {
+  LANDSCAPE
+  PORTRAIT
+}
+
+enum CredentialRelationshipType {
+  SUPERSEDES
 }
 
 enum StorageProvider {
   LOCAL // Local filesystem (development)
   S3    // AWS S3 or compatible (production)
+}
+
+enum IssuerStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum WalletAuthStatus {
+  UNLINKED
+  PENDING_VERIFICATION
+  VERIFIED
+  REVOKED
+}
+
+enum BatchStatus {
+  UPLOADED
+  VALIDATING
+  VALIDATED
+  PROCESSING
+  PDF_GENERATING
+  HASHING
+  STORAGE_PENDING
+  BLOCKCHAIN_PENDING
+  CONFIRMING
+  COMPLETED
+  PARTIALLY_COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum BatchItemStatus {
+  PENDING
+  VALIDATED
+  INVALID
+  PDF_GENERATING
+  HASHING
+  STORAGE_PENDING
+  BLOCKCHAIN_PENDING
+  CONFIRMING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum BlockchainContractVersion {
+  V2
+  V3
+}
+
+enum MerkleAnchorStatus {
+  PENDING
+  CONFIRMED
+  REVOKED
+  FAILED
+}
+
+enum ConsentStatus {
+  PENDING
+  APPROVED
+  DENIED
+  EXPIRED
 }
 
 // =============================================================================
@@ -85,14 +180,35 @@ model User {
 
   // Relations
   adminMapping         InstitutionAdminMapping?
+  issuerProfile        Issuer?
   studentProfile       Student?
   approvedInstitutions Institution[]    @relation("ApprovedBy")
   revocations          RevocationLog[]
   auditLogs            AuditLog[]
+  refreshTokens        RefreshToken[]
 
   @@map("users")
   @@index([email])
   @@index([role])
+}
+
+/// RefreshTokens — Tracked refresh tokens for rotation and revocation.
+model RefreshToken {
+  id                  String    @id @default(uuid())
+  userId              String    @map("user_id")
+  tokenHash           String    @unique @map("token_hash")
+  expiresAt           DateTime  @map("expires_at")
+  revokedAt           DateTime? @map("revoked_at")
+  replacedByTokenHash String?   @map("replaced_by_token_hash")
+  ipAddress           String?   @map("ip_address")
+  userAgent           String?   @map("user_agent")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 /// Institutions — Registered colleges and universities.
@@ -115,10 +231,13 @@ model Institution {
   updatedAt        DateTime       @updatedAt @map("updated_at")
 
   // Relations
-  approvedBy   User?                    @relation("ApprovedBy", fields: [approvedById], references: [id])
-  adminMapping InstitutionAdminMapping?
-  students     Student[]
-  certificates Certificate[]
+  approvedBy        User?                    @relation("ApprovedBy", fields: [approvedById], references: [id])
+  adminMapping      InstitutionAdminMapping?
+  issuers           Issuer[]
+  issuerInvitations IssuerInvitation[]
+  credentialBatches CredentialBatch[]
+  students          Student[]
+  certificates      Certificate[]
 
   @@map("institutions")
   @@index([approvalStatus])
@@ -179,13 +298,29 @@ model Certificate {
   /// Storage key for the QR code image.
   qrCodeUrl         String?           @map("qr_code_url")
   status            CertificateStatus @default(PENDING)
+  credentialTypeId  String?           @map("credential_type_id")
+  templateVersionId String?           @map("template_version_id")
+  schemaVersionId   String?           @map("schema_version_id")
+  expiresAt         DateTime?         @map("expires_at")
+  customFields      Json?             @map("custom_fields")
+  issuedByIssuerId  String?                   @map("issued_by_issuer_id")
+  batchItemId       String?                   @map("batch_item_id")
+  contractVersion   BlockchainContractVersion @default(V2) @map("contract_version")
+  metadata          Json?
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
 
-  student     Student                   @relation(fields: [studentId], references: [id])
-  institution Institution               @relation(fields: [institutionId], references: [id])
-  transactions CertificateTransaction[]
-  revocation  RevocationLog?
+  student               Student                    @relation(fields: [studentId], references: [id])
+  institution           Institution                @relation(fields: [institutionId], references: [id])
+  credentialType        CredentialTypeDefinition?  @relation(fields: [credentialTypeId], references: [id])
+  templateVersion       CredentialTemplateVersion? @relation(fields: [templateVersionId], references: [id])
+  schemaVersion         CredentialSchemaVersion?   @relation(fields: [schemaVersionId], references: [id])
+  issuedByIssuer        Issuer?                    @relation(fields: [issuedByIssuerId], references: [id])
+  transactions          CertificateTransaction[]
+  revocation            RevocationLog?
+  statusHistory         CredentialStatusHistory[]
+  supersededByRelations CredentialRelationship[]   @relation("SourceCredential")
+  supersedesRelations   CredentialRelationship[]   @relation("TargetCredential")
 
   @@map("certificates")
   @@index([certificateId])
@@ -193,6 +328,10 @@ model Certificate {
   @@index([institutionId])
   @@index([status])
   @@index([certificateHash])
+  @@index([credentialTypeId])
+  @@index([expiresAt])
+  @@index([issuedByIssuerId])
+  @@index([batchItemId])
 }
 
 /// CertificateTransactions — Tracks the full blockchain transaction lifecycle
@@ -209,6 +348,7 @@ model CertificateTransaction {
   gasUsed         BigInt?   @map("gas_used")
   errorMessage    String?   @map("error_message")
   attemptCount    Int       @default(1) @map("attempt_count")
+  idempotencyKey  String?   @unique @map("idempotency_key")
   submittedAt     DateTime? @map("submitted_at")
   confirmedAt     DateTime? @map("confirmed_at")
   createdAt       DateTime  @default(now()) @map("created_at")
@@ -271,6 +411,7 @@ model AuditLog {
   /// JSON blob with additional context (never sensitive data).
   metadata     Json?
   ipAddress    String?  @map("ip_address")
+  correlationId String? @map("correlation_id")
   createdAt    DateTime @default(now()) @map("created_at")
 
   actor User? @relation(fields: [actorUserId], references: [id])
@@ -282,3 +423,479 @@ model AuditLog {
   @@index([createdAt])
 }
 
+// =============================================================================
+// V3 PHASE 2 MODELS — CREDENTIAL ENGINE
+// =============================================================================
+
+model CredentialTypeDefinition {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  name          String
+  description   String?
+  institutionId String?  @map("institution_id")
+  isSystem      Boolean  @default(false) @map("is_system")
+  isActive      Boolean  @default(true) @map("is_active")
+  defaultFields Json?    @map("default_fields")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  templates         CredentialTemplate[]
+  schemas           CredentialSchema[]
+  certificates      Certificate[]
+  issuerPermissions IssuerCredentialPermission[]
+  credentialBatches CredentialBatch[]
+
+  @@map("credential_types")
+  @@index([institutionId])
+  @@index([isActive])
+}
+
+model CredentialSchema {
+  id               String   @id @default(uuid())
+  name             String
+  description      String?
+  credentialTypeId String   @map("credential_type_id")
+  institutionId    String?  @map("institution_id")
+  currentVersion   Int      @default(1) @map("current_version")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdById      String?  @map("created_by_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  credentialType CredentialTypeDefinition  @relation(fields: [credentialTypeId], references: [id])
+  versions       CredentialSchemaVersion[]
+  templates      CredentialTemplate[]
+
+  @@map("credential_schemas")
+  @@index([institutionId])
+  @@index([credentialTypeId])
+}
+
+model CredentialSchemaVersion {
+  id          String   @id @default(uuid())
+  schemaId    String   @map("schema_id")
+  version     Int
+  fields      Json
+  isPublished Boolean  @default(true) @map("is_published")
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  schema            CredentialSchema  @relation(fields: [schemaId], references: [id], onDelete: Cascade)
+  certificates      Certificate[]
+  credentialBatches CredentialBatch[]
+
+  @@unique([schemaId, version])
+  @@map("credential_schema_versions")
+}
+
+model CredentialTemplate {
+  id               String         @id @default(uuid())
+  name             String
+  description      String?
+  credentialTypeId String         @map("credential_type_id")
+  schemaId         String?        @map("schema_id")
+  institutionId    String?        @map("institution_id")
+  status           TemplateStatus @default(DRAFT)
+  currentVersion   Int            @default(1) @map("current_version")
+  publishedVersion Int?           @map("published_version")
+  createdById      String?        @map("created_by_id")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  credentialType CredentialTypeDefinition    @relation(fields: [credentialTypeId], references: [id])
+  schema         CredentialSchema?           @relation(fields: [schemaId], references: [id])
+  versions       CredentialTemplateVersion[]
+
+  @@map("credential_templates")
+  @@index([institutionId])
+  @@index([credentialTypeId])
+  @@index([status])
+}
+
+model CredentialTemplateVersion {
+  id            String         @id @default(uuid())
+  templateId    String         @map("template_id")
+  version       Int
+  layout        TemplateLayout @default(LANDSCAPE)
+  primaryColor  String         @default("#312e81") @map("primary_color")
+  accentColor   String         @default("#4f46e5") @map("accent_color")
+  logoKey       String?        @map("logo_key")
+  signatureKey  String?        @map("signature_key")
+  footerText    String?        @map("footer_text")
+  dynamicFields Json           @default("[]") @map("dynamic_fields")
+  layoutConfig  Json?          @map("layout_config")
+  isPublished   Boolean        @default(false) @map("is_published")
+  createdById   String?        @map("created_by_id")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  template          CredentialTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  certificates      Certificate[]
+  credentialBatches CredentialBatch[]
+
+  @@unique([templateId, version])
+  @@map("credential_template_versions")
+}
+
+model CredentialStatusHistory {
+  id             String            @id @default(uuid())
+  certificateId  String            @map("certificate_id")
+  institutionId  String            @map("institution_id")
+  previousStatus CertificateStatus @map("previous_status")
+  newStatus      CertificateStatus @map("new_status")
+  reason         String
+  actorUserId    String?           @map("actor_user_id")
+  txHash         String?           @map("tx_hash")
+  metadata       Json?
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  certificate Certificate @relation(fields: [certificateId], references: [id], onDelete: Cascade)
+
+  @@map("credential_status_history")
+  @@index([certificateId])
+  @@index([institutionId])
+  @@index([createdAt])
+}
+
+model CredentialRelationship {
+  id                  String                     @id @default(uuid())
+  sourceCertificateId String                     @map("source_certificate_id")
+  targetCertificateId String                     @map("target_certificate_id")
+  relationshipType    CredentialRelationshipType @default(SUPERSEDES) @map("relationship_type")
+  reason              String?
+  createdById         String?                    @map("created_by_id")
+  createdAt           DateTime                   @default(now()) @map("created_at")
+
+  sourceCertificate Certificate @relation("SourceCredential", fields: [sourceCertificateId], references: [id], onDelete: Cascade)
+  targetCertificate Certificate @relation("TargetCredential", fields: [targetCertificateId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceCertificateId, targetCertificateId, relationshipType])
+  @@map("credential_relationships")
+  @@index([sourceCertificateId])
+  @@index([targetCertificateId])
+}
+
+
+// =============================================================================
+// V3 PHASE 3 MODELS — ISSUER MANAGEMENT & BULK CREDENTIAL ISSUANCE
+// =============================================================================
+
+model Issuer {
+  id                       String           @id @default(uuid())
+  userId                   String           @unique @map("user_id")
+  institutionId            String           @map("institution_id")
+  officialName             String           @map("official_name")
+  officialEmail            String           @map("official_email")
+  designation              String?
+  department               String?
+  status                   IssuerStatus     @default(ACTIVE)
+  walletAddress            String?          @map("wallet_address")
+  walletStatus             WalletAuthStatus @default(UNLINKED) @map("wallet_status")
+  walletChallenge          String?          @map("wallet_challenge")
+  walletChallengeExpiresAt DateTime?        @map("wallet_challenge_expires_at")
+  walletVerifiedAt         DateTime?        @map("wallet_verified_at")
+  createdById              String?          @map("created_by_id")
+  createdAt                DateTime         @default(now()) @map("created_at")
+  updatedAt                DateTime         @updatedAt @map("updated_at")
+
+  user              User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  institution       Institution                  @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  permissions       IssuerCredentialPermission[]
+  walletHistory     IssuerWalletHistory[]
+  issuedCredentials Certificate[]
+  batches           CredentialBatch[]
+
+  @@unique([institutionId, officialEmail])
+  @@map("issuers")
+  @@index([institutionId])
+  @@index([status])
+  @@index([walletAddress])
+}
+
+model IssuerCredentialPermission {
+  id               String   @id @default(uuid())
+  issuerId         String   @map("issuer_id")
+  credentialTypeId String   @map("credential_type_id")
+  canIssue         Boolean  @default(true) @map("can_issue")
+  canRevoke        Boolean  @default(false) @map("can_revoke")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  issuer         Issuer                   @relation(fields: [issuerId], references: [id], onDelete: Cascade)
+  credentialType CredentialTypeDefinition @relation(fields: [credentialTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([issuerId, credentialTypeId])
+  @@map("issuer_credential_permissions")
+  @@index([issuerId])
+  @@index([credentialTypeId])
+}
+
+model IssuerInvitation {
+  id                String           @id @default(uuid())
+  institutionId     String           @map("institution_id")
+  email             String
+  name              String
+  designation       String?
+  department        String?
+  tokenHash         String           @unique @map("token_hash")
+  status            InvitationStatus @default(PENDING)
+  credentialTypeIds Json             @default("[]") @map("credential_type_ids")
+  expiresAt         DateTime         @map("expires_at")
+  acceptedAt        DateTime?        @map("accepted_at")
+  revokedAt         DateTime?        @map("revoked_at")
+  invitedById       String           @map("invited_by_id")
+  acceptedByUserId  String?          @map("accepted_by_user_id")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@map("issuer_invitations")
+  @@index([institutionId])
+  @@index([email])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model IssuerWalletHistory {
+  id            String           @id @default(uuid())
+  issuerId      String           @map("issuer_id")
+  walletAddress String           @map("wallet_address")
+  action        String           // LINKED | VERIFIED | CHANGED | REVOKED
+  status        WalletAuthStatus
+  actorUserId   String?          @map("actor_user_id")
+  reason        String?
+  createdAt     DateTime         @default(now()) @map("created_at")
+
+  issuer Issuer @relation(fields: [issuerId], references: [id], onDelete: Cascade)
+
+  @@map("issuer_wallet_history")
+  @@index([issuerId])
+  @@index([createdAt])
+}
+
+model CredentialBatch {
+  id                String      @id @default(uuid())
+  batchCode         String      @unique @map("batch_code")
+  institutionId     String      @map("institution_id")
+  createdByUserId   String      @map("created_by_user_id")
+  issuerId          String?     @map("issuer_id")
+  name              String
+  credentialTypeId  String      @map("credential_type_id")
+  templateVersionId String      @map("template_version_id")
+  schemaVersionId   String?     @map("schema_version_id")
+  originalFileName  String?     @map("original_file_name")
+  uploadStorageKey  String?     @map("upload_storage_key")
+  fileFormat        String?     @map("file_format")
+  columnMapping     Json?       @map("column_mapping")
+  status            BatchStatus @default(UPLOADED)
+  totalRecords      Int         @default(0) @map("total_records")
+  validRecords      Int         @default(0) @map("valid_records")
+  invalidRecords    Int         @default(0) @map("invalid_records")
+  processedRecords  Int         @default(0) @map("processed_records")
+  successCount      Int         @default(0) @map("success_count")
+  failedCount       Int         @default(0) @map("failed_count")
+  startedAt         DateTime?   @map("started_at")
+  completedAt       DateTime?   @map("completed_at")
+  cancelledAt       DateTime?   @map("cancelled_at")
+  errorSummary      String?     @map("error_summary")
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  institution     Institution                @relation(fields: [institutionId], references: [id])
+  issuer          Issuer?                    @relation(fields: [issuerId], references: [id])
+  credentialType  CredentialTypeDefinition   @relation(fields: [credentialTypeId], references: [id])
+  templateVersion CredentialTemplateVersion  @relation(fields: [templateVersionId], references: [id])
+  schemaVersion   CredentialSchemaVersion?   @relation(fields: [schemaVersionId], references: [id])
+  items           CredentialBatchItem[]
+  attempts        BatchProcessingAttempt[]
+  merkleAnchor    BatchMerkleAnchor?
+
+  @@map("credential_batches")
+  @@index([institutionId])
+  @@index([issuerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CredentialBatchItem {
+  id               String          @id @default(uuid())
+  batchId          String          @map("batch_id")
+  rowNumber        Int             @map("row_number")
+  idempotencyKey   String          @unique @map("idempotency_key")
+  studentNumber    String          @map("student_number")
+  studentName      String          @map("student_name")
+  studentEmail     String          @map("student_email")
+  courseName       String          @map("course_name")
+  grade            String?
+  issueDate        DateTime?       @map("issue_date") @db.Date
+  expiresAt        DateTime?       @map("expires_at")
+  customFields     Json?           @map("custom_fields")
+  rawRow           Json            @map("raw_row")
+  validationErrors Json?           @map("validation_errors")
+  status           BatchItemStatus @default(PENDING)
+  certificateDbId  String?         @map("certificate_db_id")
+  certificateId    String?         @map("certificate_id")
+  txHash           String?         @map("tx_hash")
+  errorMessage     String?         @map("error_message")
+  retryCount       Int             @default(0) @map("retry_count")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  batch CredentialBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, rowNumber])
+  @@map("credential_batch_items")
+  @@index([batchId])
+  @@index([status])
+  @@index([certificateId])
+}
+
+model BatchProcessingAttempt {
+  id             String    @id @default(uuid())
+  batchId        String    @map("batch_id")
+  attemptNumber  Int       @map("attempt_number")
+  status         String
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+  processedCount Int       @default(0) @map("processed_count")
+  successCount   Int       @default(0) @map("success_count")
+  failedCount    Int       @default(0) @map("failed_count")
+  errorMessage   String?   @map("error_message")
+
+  batch CredentialBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@map("batch_processing_attempts")
+  @@index([batchId])
+}
+
+// =============================================================================
+// V3 PHASE 4 MODELS — BLOCKCHAIN V3 INDEXER & MERKLE ANCHORING
+// =============================================================================
+
+model BlockchainIndexerState {
+  id                 String                    @id @default(uuid())
+  contractAddress    String                    @unique @map("contract_address")
+  contractVersion    BlockchainContractVersion @map("contract_version")
+  network            String
+  chainId            Int                       @map("chain_id")
+  lastProcessedBlock BigInt                    @default(0) @map("last_processed_block")
+  lastBlockHash      String?                   @map("last_block_hash")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+
+  @@map("blockchain_indexer_states")
+}
+
+model BlockchainEventLog {
+  id              String   @id @default(uuid())
+  contractAddress String   @map("contract_address")
+  network         String
+  eventName       String   @map("event_name")
+  txHash          String   @map("tx_hash")
+  logIndex        Int      @map("log_index")
+  blockNumber     BigInt   @map("block_number")
+  blockHash       String   @map("block_hash")
+  entityId        String?  @map("entity_id")
+  payload         Json
+  removed         Boolean  @default(false)
+  processedAt     DateTime @default(now()) @map("processed_at")
+
+  @@unique([txHash, logIndex])
+  @@map("blockchain_event_logs")
+  @@index([contractAddress, blockNumber])
+  @@index([eventName])
+  @@index([entityId])
+}
+
+model BatchMerkleAnchor {
+  id              String           @id @default(uuid())
+  batchId         String           @unique @map("batch_id")
+  institutionId   String           @map("institution_id")
+  merkleRoot      String           @map("merkle_root")
+  leafCount       Int              @map("leaf_count")
+  txHash          String?          @map("tx_hash")
+  blockNumber     BigInt?          @map("block_number")
+  contractAddress String?          @map("contract_address")
+  status          MerkleAnchorStatus @default(PENDING)
+  revokedAt       DateTime?        @map("revoked_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  batch  CredentialBatch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  proofs BatchMerkleProof[]
+
+  @@map("batch_merkle_anchors")
+  @@index([institutionId])
+  @@index([status])
+}
+
+model BatchMerkleProof {
+  id             String   @id @default(uuid())
+  anchorId       String   @map("anchor_id")
+  batchItemId    String   @unique @map("batch_item_id")
+  certificateId  String   @map("certificate_id")
+  credentialHash String   @map("credential_hash")
+  leafHash       String   @map("leaf_hash")
+  proof          Json
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  anchor BatchMerkleAnchor @relation(fields: [anchorId], references: [id], onDelete: Cascade)
+
+  @@map("batch_merkle_proofs")
+  @@index([anchorId])
+  @@index([certificateId])
+}
+
+// =============================================================================
+// V3 PHASE 5 MODELS — W3C VC SHARING, CANDIDATE CONSENT & EMPLOYER PORTAL
+// =============================================================================
+
+model CredentialShareToken {
+  id                String    @id @default(uuid())
+  certificateId     String    @map("certificate_id")
+  studentId         String    @map("student_id")
+  tokenHash         String    @unique @map("token_hash")
+  disclosedFields   Json      @map("disclosed_fields")
+  sdJwtPresentation String    @map("sd_jwt_presentation")
+  recipientEmail    String?   @map("recipient_email")
+  expiresAt         DateTime  @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  accessCount       Int       @default(0) @map("access_count")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@map("credential_share_tokens")
+  @@index([studentId])
+  @@index([certificateId])
+  @@index([expiresAt])
+}
+
+model EmployerVerificationRequest {
+  id              String        @id @default(uuid())
+  employerUserId  String        @map("employer_user_id")
+  employerEmail   String        @map("employer_email")
+  employerOrg     String?       @map("employer_org")
+  certificateId   String        @map("certificate_id")
+  studentId       String        @map("student_id")
+  requestedFields Json          @map("requested_fields")
+  reason          String?
+  status          ConsentStatus @default(PENDING)
+  shareTokenId    String?       @map("share_token_id")
+  respondedAt     DateTime?     @map("responded_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  @@map("employer_verification_requests")
+  @@index([employerUserId])
+  @@index([studentId])
+  @@index([status])
+}
+
+model EmployerVerificationHistory {
+  id               String   @id @default(uuid())
+  employerUserId   String   @map("employer_user_id")
+  certificateId    String   @map("certificate_id")
+  verificationMode String   @map("verification_mode") // STANDARD | W3C_VC | SD_JWT | MERKLE
+  result           String
+  verifiedAt       DateTime @default(now()) @map("verified_at")
+
+  @@map("employer_verification_history")
+  @@index([employerUserId])
+  @@index([certificateId])
+}

@@ -19,7 +19,9 @@ type LoginFormData = z.infer<typeof loginSchema>;
 const roleRedirects: Record<UserRole, string> = {
   SUPER_ADMIN: '/super-admin/dashboard',
   INSTITUTION_ADMIN: '/institution/dashboard',
+  AUTHORIZED_ISSUER: '/issuer/dashboard',
   STUDENT: '/student/dashboard',
+  EMPLOYER: '/employer/portal',
 };
 
 export default function LoginPage() {

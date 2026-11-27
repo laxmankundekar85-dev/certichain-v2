@@ -22,8 +22,15 @@ export class AuthController {
   @Public()
   @Post('register')
   @ApiOperation({ summary: 'Register a user account (cannot self-register as Super Admin)' })
-  async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
-    const result = await this.authService.register(dto);
+  async register(
+    @Body() dto: RegisterDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.register(dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
     this.setRefreshCookie(res, result.refreshToken);
     return {
       accessToken: result.accessToken,
@@ -35,8 +42,15 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Authenticate user and issue JWT tokens' })
-  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-    const result = await this.authService.login(dto);
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.login(dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
     this.setRefreshCookie(res, result.refreshToken);
     return {
       accessToken: result.accessToken,
@@ -50,7 +64,10 @@ export class AuthController {
   @ApiOperation({ summary: 'Refresh access token using HttpOnly refresh cookie' })
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
-    const tokens = await this.authService.refresh(token);
+    const tokens = await this.authService.refresh(token, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
     this.setRefreshCookie(res, tokens.refreshToken);
     return { accessToken: tokens.accessToken };
   }
@@ -58,10 +75,16 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Clear refresh token cookie' })
-  logout(@Res({ passthrough: true }) res: Response) {
+  @ApiOperation({ summary: 'Revoke refresh token and clear cookie' })
+  async logout(
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    const result = await this.authService.logout(user.id, token);
     res.clearCookie(REFRESH_COOKIE_NAME, { path: '/' });
-    return { message: 'Logged out successfully' };
+    return result;
   }
 
   @Get('me')
@@ -82,4 +105,3 @@ export class AuthController {
     });
   }
 }
-

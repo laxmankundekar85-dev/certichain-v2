@@ -27,7 +27,9 @@ export default function ProtectedRoute({ children, allowedRoles }: ProtectedRout
     const roleRedirects: Record<UserRole, string> = {
       SUPER_ADMIN: '/super-admin/dashboard',
       INSTITUTION_ADMIN: '/institution/dashboard',
+      AUTHORIZED_ISSUER: '/issuer/dashboard',
       STUDENT: '/student/dashboard',
+      EMPLOYER: '/employer/portal',
     };
     return <Navigate to={roleRedirects[user.role]} replace />;
   }

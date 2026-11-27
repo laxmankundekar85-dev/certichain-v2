@@ -15,6 +15,17 @@ import { StorageModule } from './storage/storage.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AuditModule } from './audit/audit.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { JobsModule } from './jobs/jobs.module';
+import { CredentialTypesModule } from './credential-types/credential-types.module';
+import { CredentialSchemasModule } from './credential-schemas/credential-schemas.module';
+import { CredentialTemplatesModule } from './credential-templates/credential-templates.module';
+import { CredentialLifecycleModule } from './credential-lifecycle/credential-lifecycle.module';
+import { IssuersModule } from './issuers/issuers.module';
+import { BulkIssuanceModule } from './bulk-issuance/bulk-issuance.module';
+import { BlockchainV3Module } from './blockchain-v3/blockchain-v3.module';
+import { ObservabilityModule } from './observability/observability.module';
+import { VerifiableCredentialsModule } from './verifiable-credentials/verifiable-credentials.module';
+import { EmployerPortalModule } from './employer-portal/employer-portal.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 import { appConfig, validateConfig } from './config/app.config';
@@ -38,6 +49,7 @@ import { appConfig, validateConfig } from './config/app.config';
     StorageModule,
     NotificationsModule,
     BlockchainModule,
+    JobsModule,
     HealthModule,
     AuthModule,
     UsersModule,
@@ -46,6 +58,16 @@ import { appConfig, validateConfig } from './config/app.config';
     CertificatesModule,
     VerificationModule,
     AnalyticsModule,
+    CredentialTypesModule,
+    CredentialSchemasModule,
+    CredentialTemplatesModule,
+    CredentialLifecycleModule,
+    IssuersModule,
+    BulkIssuanceModule,
+    BlockchainV3Module,
+    ObservabilityModule,
+    VerifiableCredentialsModule,
+    EmployerPortalModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { getRequestContext } from '../common/utils/request-context';
 
 export interface CreateAuditLogInput {
   actorUserId?: string;
@@ -9,6 +10,7 @@ export interface CreateAuditLogInput {
   entityId?: string;
   metadata?: Record<string, unknown>;
   ipAddress?: string;
+  correlationId?: string;
 }
 
 @Injectable()
@@ -22,6 +24,7 @@ export class AuditService {
    * if an auxiliary log fails, though errors are logged.
    */
   async log(input: CreateAuditLogInput): Promise<void> {
+    const ctx = getRequestContext();
     try {
       await this.prisma.auditLog.create({
         data: {
@@ -30,7 +33,8 @@ export class AuditService {
           entityType: input.entityType,
           entityId: input.entityId ?? null,
           metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
-          ipAddress: input.ipAddress ?? null,
+          ipAddress: input.ipAddress ?? ctx?.ipAddress ?? null,
+          correlationId: input.correlationId ?? ctx?.correlationId ?? null,
         },
       });
     } catch (error) {
