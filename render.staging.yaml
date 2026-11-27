@@ -1,9 +1,3 @@
-databases:
-  - name: certichain-staging-db
-    databaseName: certichain_staging
-    user: certichain_staging_user
-    plan: free
-
 services:
   - type: web
     name: certichain-backend-staging
@@ -24,9 +18,7 @@ services:
       - key: CORS_ORIGIN
         sync: false
       - key: DATABASE_URL
-        fromDatabase:
-          name: certichain-staging-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         sync: false
       - key: JWT_ACCESS_SECRET
