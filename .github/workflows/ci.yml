@@ -1,0 +1,37 @@
+name: CertiChain V2 CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: cd apps/backend && npx prisma generate
+
+      - name: Compile & test smart contracts
+        run: cd blockchain && npx hardhat compile && npx hardhat test
+
+      - name: Build all workspaces
+        run: npx turbo run build --ui=stream
+
+      - name: Typecheck / Lint all workspaces
+        run: npx turbo run lint --ui=stream
+
+      - name: Run backend unit & e2e tests
+        run: cd apps/backend && npm test && npm run test:e2e
+

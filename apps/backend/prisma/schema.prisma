@@ -1,0 +1,284 @@
+// =============================================================================
+// CertiChain V2 — Prisma Schema
+// PostgreSQL database schema with full type safety via Prisma ORM.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  INSTITUTION_ADMIN
+  STUDENT
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum CertificateType {
+  DEGREE
+  DIPLOMA
+  COURSE_COMPLETION
+  ACHIEVEMENT
+}
+
+enum CertificateStatus {
+  PENDING    // Certificate created, blockchain tx not yet confirmed
+  ACTIVE     // Blockchain confirmed, available to student
+  REVOKED    // Certificate revoked on-chain
+  FAILED     // Blockchain submission failed permanently
+}
+
+enum TxStatus {
+  PENDING    // Job created, not yet submitted to blockchain
+  SUBMITTED  // Transaction sent, awaiting mining
+  CONFIRMED  // Transaction in a block, receipt received
+  FAILED     // Transaction failed (revert, timeout, or RPC error)
+}
+
+enum VerificationMethod {
+  QR_SCAN    // User scanned a QR code
+  MANUAL_ID  // User entered certificate ID manually
+  PDF_UPLOAD // User uploaded a PDF file
+}
+
+enum VerificationResult {
+  VERIFIED    // Hash matches, cert active, issuer authorized
+  INVALID     // No matching cert, or hash mismatch
+  REVOKED     // Certificate was issued but later revoked
+  UNAVAILABLE // Blockchain or infrastructure unreachable
+}
+
+enum StorageProvider {
+  LOCAL // Local filesystem (development)
+  S3    // AWS S3 or compatible (production)
+}
+
+// =============================================================================
+// MODELS
+// =============================================================================
+
+/// Users — All system users across all roles.
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         UserRole
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  adminMapping         InstitutionAdminMapping?
+  studentProfile       Student?
+  approvedInstitutions Institution[]    @relation("ApprovedBy")
+  revocations          RevocationLog[]
+  auditLogs            AuditLog[]
+
+  @@map("users")
+  @@index([email])
+  @@index([role])
+}
+
+/// Institutions — Registered colleges and universities.
+model Institution {
+  id               String         @id @default(uuid())
+  name             String         @unique
+  registrationNo   String         @unique @map("registration_no")
+  officialEmail    String         @unique @map("official_email")
+  address          String?
+  phone            String?
+  website          String?
+  logoUrl          String?        @map("logo_url")
+  /// Ethereum wallet address used as the authorized issuer on-chain.
+  walletAddress    String?        @map("wallet_address")
+  approvalStatus   ApprovalStatus @default(PENDING) @map("approval_status")
+  rejectionReason  String?        @map("rejection_reason")
+  approvedAt       DateTime?      @map("approved_at")
+  approvedById     String?        @map("approved_by")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  // Relations
+  approvedBy   User?                    @relation("ApprovedBy", fields: [approvedById], references: [id])
+  adminMapping InstitutionAdminMapping?
+  students     Student[]
+  certificates Certificate[]
+
+  @@map("institutions")
+  @@index([approvalStatus])
+}
+
+/// InstitutionAdminMappings — Links one User (INSTITUTION_ADMIN) to one Institution.
+model InstitutionAdminMapping {
+  id            String   @id @default(uuid())
+  userId        String   @unique @map("user_id")
+  institutionId String   @unique @map("institution_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@map("institution_admin_mappings")
+}
+
+/// Students — Student profiles, registered by institution admins.
+model Student {
+  id             String   @id @default(uuid())
+  userId         String   @unique @map("user_id")
+  institutionId  String   @map("institution_id")
+  studentNumber  String   @unique @map("student_number")
+  department     String?
+  course         String?
+  yearOfPassing  Int?     @map("year_of_passing")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  institution  Institution   @relation(fields: [institutionId], references: [id])
+  certificates Certificate[]
+
+  @@map("students")
+  @@index([institutionId])
+  @@index([studentNumber])
+}
+
+/// Certificates — Certificate metadata. The PDF hash and storage reference.
+/// Note: The actual PDF is stored off-chain (file storage).
+/// The blockchain stores only: certificateId, certHash, issuer, timestamp, status.
+model Certificate {
+  id                String            @id @default(uuid())
+  /// Human-readable unique ID: CERT-{INSTITUTION_CODE}-{YEAR}-{NANOID}
+  certificateId     String            @unique @map("certificate_id")
+  studentId         String            @map("student_id")
+  institutionId     String            @map("institution_id")
+  certificateType   CertificateType   @map("certificate_type")
+  courseName        String            @map("course_name")
+  grade             String?
+  issueDate         DateTime          @map("issue_date") @db.Date
+  /// SHA-256 hex digest of the exact final PDF bytes.
+  certificateHash   String            @map("certificate_hash")
+  /// Storage path/key (not a public URL — controlled by backend).
+  storageKey        String            @map("storage_key")
+  storageProvider   StorageProvider   @default(LOCAL) @map("storage_provider")
+  /// Storage key for the QR code image.
+  qrCodeUrl         String?           @map("qr_code_url")
+  status            CertificateStatus @default(PENDING)
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  student     Student                   @relation(fields: [studentId], references: [id])
+  institution Institution               @relation(fields: [institutionId], references: [id])
+  transactions CertificateTransaction[]
+  revocation  RevocationLog?
+
+  @@map("certificates")
+  @@index([certificateId])
+  @@index([studentId])
+  @@index([institutionId])
+  @@index([status])
+  @@index([certificateHash])
+}
+
+/// CertificateTransactions — Tracks the full blockchain transaction lifecycle
+/// separately from the certificate itself.
+model CertificateTransaction {
+  id              String    @id @default(uuid())
+  certificateId   String    @map("certificate_id")
+  /// 0x... blockchain transaction hash (null until submitted)
+  txHash          String?   @map("tx_hash")
+  txStatus        TxStatus  @default(PENDING) @map("tx_status")
+  blockNumber     BigInt?   @map("block_number")
+  network         String    @default("hardhat-local")
+  contractAddress String?   @map("contract_address")
+  gasUsed         BigInt?   @map("gas_used")
+  errorMessage    String?   @map("error_message")
+  attemptCount    Int       @default(1) @map("attempt_count")
+  submittedAt     DateTime? @map("submitted_at")
+  confirmedAt     DateTime? @map("confirmed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  certificate Certificate @relation(fields: [certificateId], references: [id])
+
+  @@map("certificate_transactions")
+  @@index([certificateId])
+  @@index([txStatus])
+  @@index([txHash])
+}
+
+/// VerificationLogs — Records every verification event for audit purposes.
+/// Does NOT store personal verifier information.
+model VerificationLog {
+  id                 String             @id @default(uuid())
+  /// The human-readable certificate ID (stored even if cert doesn't exist in DB).
+  certificateId      String             @map("certificate_id")
+  verificationMethod VerificationMethod @map("verification_method")
+  verificationResult VerificationResult @map("verification_result")
+  /// Optional: hashed/truncated IP for privacy-respecting analytics.
+  verifierIpHash     String?            @map("verifier_ip_hash")
+  /// Extra context (e.g., { "fileSize": 123456 } for PDF_UPLOAD).
+  metadata           Json?
+  verifiedAt         DateTime           @default(now()) @map("verified_at")
+
+  @@map("verification_logs")
+  @@index([certificateId])
+  @@index([verificationResult])
+  @@index([verifiedAt])
+}
+
+/// RevocationLogs — Records certificate revocations with blockchain proof.
+model RevocationLog {
+  id            String    @id @default(uuid())
+  certificateId String    @unique @map("certificate_id")
+  reason        String
+  revokedById   String    @map("revoked_by")
+  txHash        String?   @map("tx_hash")
+  txStatus      TxStatus  @default(PENDING) @map("tx_status")
+  revokedAt     DateTime  @default(now()) @map("revoked_at")
+
+  certificate Certificate @relation(fields: [certificateId], references: [id])
+  revokedBy   User        @relation(fields: [revokedById], references: [id])
+
+  @@map("revocation_logs")
+  @@index([certificateId])
+}
+
+/// AuditLogs — Append-only administrative action log.
+/// Never updated or deleted by application code.
+model AuditLog {
+  id           String   @id @default(uuid())
+  /// Null for system-initiated actions (e.g., background job).
+  actorUserId  String?  @map("actor_user_id")
+  action       String   // e.g., INSTITUTION_APPROVED, CERTIFICATE_ISSUED
+  entityType   String   @map("entity_type") // Institution | Certificate | Student | User
+  entityId     String?  @map("entity_id")
+  /// JSON blob with additional context (never sensitive data).
+  metadata     Json?
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorUserId], references: [id])
+
+  @@map("audit_logs")
+  @@index([actorUserId])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+

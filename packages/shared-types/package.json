@@ -1,0 +1,17 @@
+{
+  "name": "@certichain/shared-types",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc --declaration --emitDeclarationOnly",
+    "lint": "echo 'No lint for shared-types'",
+    "clean": "rimraf dist"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "rimraf": "^6.0.1"
+  }
+}
+
