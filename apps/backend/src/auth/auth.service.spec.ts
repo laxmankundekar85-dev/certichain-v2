@@ -83,7 +83,7 @@ describe('AuthService', () => {
         name: 'Dup',
         email: 'dup@test.com',
         password: 'Password@123',
-        role: UserRole.STUDENT,
+        role: UserRole.EMPLOYER,
       }),
     ).rejects.toThrow(ConflictException);
   });
@@ -136,6 +136,42 @@ describe('AuthService', () => {
     const res = await service.logout('u1', 'some-refresh-token');
     expect(res.message).toBe('Logged out successfully');
     expect(prisma.refreshToken.updateMany).toHaveBeenCalled();
+  });
+
+  it('should block public self-registration for STUDENT role', async () => {
+    await expect(
+      service.register({
+        name: 'Self Student',
+        email: 'self@student.edu',
+        password: 'StrongPassword123!',
+        role: UserRole.STUDENT,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('should authenticate a student using their unique Student ID (studentNumber)', async () => {
+    const hash = await argon2.hash('StudentPass@123');
+    (prisma as any).student = {
+      findUnique: jest.fn().mockResolvedValue({
+        id: 'stu-1',
+        studentNumber: 'DEMO-2024-001',
+        user: {
+          id: 'u-stu',
+          name: 'John Doe',
+          email: 'student@demo-college.edu',
+          passwordHash: hash,
+          role: UserRole.STUDENT,
+          isActive: true,
+          studentProfile: { id: 'stu-1', institutionId: 'inst-1' },
+        },
+      }),
+    };
+
+    const res = await service.login({ email: 'DEMO-2024-001', password: 'StudentPass@123' });
+    expect(res.user.email).toBe('student@demo-college.edu');
+    expect((prisma as any).student.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { studentNumber: 'DEMO-2024-001' } }),
+    );
   });
 });
 

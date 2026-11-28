@@ -41,8 +41,10 @@ export class AuthService {
   ) { }
 
   async register(dto: RegisterDto, meta?: AuthRequestMeta) {
-    if (dto.role === UserRole.SUPER_ADMIN) {
-      throw new ForbiddenException('Public registration cannot create Super Admin accounts');
+    if (dto.role === UserRole.SUPER_ADMIN || dto.role === UserRole.STUDENT) {
+      throw new ForbiddenException(
+        'Public registration cannot create Super Admin or Student accounts. Students are provisioned by their institution.',
+      );
     }
 
     const email = dto.email.toLowerCase();
@@ -79,21 +81,42 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, meta?: AuthRequestMeta) {
-    const email = dto.email.toLowerCase();
-    this.assertNotLocked(email);
+    const rawIdentifier = (dto.studentId || dto.email || '').trim();
+    if (!rawIdentifier) {
+      throw new UnauthorizedException('Email or Student ID is required');
+    }
+    const lockKey = rawIdentifier.toLowerCase();
+    this.assertNotLocked(lockKey);
 
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-      include: {
-        adminMapping: { select: { institutionId: true } },
-        issuerProfile: { select: { id: true, institutionId: true, status: true } },
-        studentProfile: { select: { id: true, institutionId: true } },
-      },
-    });
+    let user = null;
+    if (dto.studentId || !rawIdentifier.includes('@')) {
+      const student = await this.prisma.student.findUnique({
+        where: { studentNumber: rawIdentifier },
+        include: {
+          user: {
+            include: {
+              adminMapping: { select: { institutionId: true } },
+              issuerProfile: { select: { id: true, institutionId: true, status: true } },
+              studentProfile: { select: { id: true, institutionId: true } },
+            },
+          },
+        },
+      });
+      user = student?.user ?? null;
+    } else {
+      user = await this.prisma.user.findUnique({
+        where: { email: rawIdentifier.toLowerCase() },
+        include: {
+          adminMapping: { select: { institutionId: true } },
+          issuerProfile: { select: { id: true, institutionId: true, status: true } },
+          studentProfile: { select: { id: true, institutionId: true } },
+        },
+      });
+    }
 
     if (!user) {
-      this.recordFailedAttempt(email);
-      throw new UnauthorizedException('Invalid email or password');
+      this.recordFailedAttempt(lockKey);
+      throw new UnauthorizedException('Invalid credentials');
     }
 
     if (!user.isActive) {
@@ -104,11 +127,11 @@ export class AuthService {
 
     const passwordValid = await argon2.verify(user.passwordHash, dto.password);
     if (!passwordValid) {
-      this.recordFailedAttempt(email);
-      throw new UnauthorizedException('Invalid email or password');
+      this.recordFailedAttempt(lockKey);
+      throw new UnauthorizedException('Invalid credentials');
     }
 
-    this.failedAttempts.delete(email);
+    this.failedAttempts.delete(lockKey);
 
     await this.auditService.log({
       actorUserId: user.id,

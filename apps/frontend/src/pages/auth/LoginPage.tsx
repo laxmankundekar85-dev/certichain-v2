@@ -18,7 +18,7 @@ import { authService } from '@/services/auth.service';
 import type { UserRole } from '@certichain/shared-types';
 
 const loginSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
+  email: z.string().trim().min(3, 'Please enter your Student ID or email address'),
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
@@ -46,8 +46,8 @@ const PORTALS: PortalConfig[] = [
     role: 'STUDENT',
     label: 'Student',
     title: 'Student Portal Sign In',
-    subtitle: 'Access your verified credentials, portfolio, and sharing links',
-    placeholder: 'student@university.edu',
+    subtitle: 'Sign in with your unique institution-issued Student ID or email',
+    placeholder: 'DEMO-2024-001 or student@university.edu',
     icon: <GraduationCap className="h-4 w-4" />,
   },
   {
@@ -159,11 +159,13 @@ export default function LoginPage({ defaultRole = 'STUDENT' }: { defaultRole?: U
 
           <form onSubmit={handleSubmit(data => loginMutation.mutate(data))} className="space-y-4">
             <div>
-              <label className="block text-xs font-medium text-[#1E293B] mb-1.5">Email Address</label>
+              <label className="block text-xs font-medium text-[#1E293B] mb-1.5">
+                {selectedRole === 'STUDENT' ? 'Student ID or Email' : 'Email Address'}
+              </label>
               <input
                 {...register('email')}
-                type="email"
-                autoComplete="email"
+                type={selectedRole === 'STUDENT' ? 'text' : 'email'}
+                autoComplete={selectedRole === 'STUDENT' ? 'username' : 'email'}
                 placeholder={activePortal.placeholder}
                 className="w-full bg-white border border-[#E2E8F0] rounded-md px-3.5 py-2.5 text-sm text-[#1E293B] placeholder-[#64748B]/60 focus:outline-none focus:ring-2 focus:ring-[#2878C8]"
               />
