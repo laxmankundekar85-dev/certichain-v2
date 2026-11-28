@@ -217,10 +217,16 @@ model Institution {
   name             String         @unique
   registrationNo   String         @unique @map("registration_no")
   officialEmail    String         @unique @map("official_email")
+  institutionCode  String?        @map("institution_code")
+  institutionType  String?        @map("institution_type")
+  country          String?
+  state            String?
+  city             String?
   address          String?
   phone            String?
   website          String?
   logoUrl          String?        @map("logo_url")
+  verificationDocs Json?          @map("verification_docs")
   /// Ethereum wallet address used as the authorized issuer on-chain.
   walletAddress    String?        @map("wallet_address")
   approvalStatus   ApprovalStatus @default(PENDING) @map("approval_status")
@@ -235,9 +241,15 @@ model Institution {
   adminMapping      InstitutionAdminMapping?
   issuers           Issuer[]
   issuerInvitations IssuerInvitation[]
+  adminInvitations  InstitutionAdminInvitation[]
   credentialBatches CredentialBatch[]
   students          Student[]
   certificates      Certificate[]
+  departments       Department[]
+  academicPrograms  AcademicProgram[]
+  academicYears     AcademicYear[]
+  apiKeys           InstitutionApiKey[]
+  webhooks          InstitutionWebhook[]
 
   @@map("institutions")
   @@index([approvalStatus])
@@ -898,4 +910,262 @@ model EmployerVerificationHistory {
   @@map("employer_verification_history")
   @@index([employerUserId])
   @@index([certificateId])
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Phase 6: Enterprise Features (Departments, Approvals, Corrections, ERP, Fraud, Notifications)
+// ═══════════════════════════════════════════════════════════════════════════
+
+enum CorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WorkflowApprovalStatus {
+  PENDING_COORDINATOR
+  PENDING_ADMIN
+  APPROVED
+  REJECTED
+}
+
+enum FraudAlertStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+  ESCALATED
+}
+
+enum FraudSeverity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model InstitutionAdminInvitation {
+  id            String           @id @default(uuid())
+  institutionId String           @map("institution_id")
+  email         String
+  name          String
+  tokenHash     String           @unique @map("token_hash")
+  status        InvitationStatus @default(PENDING)
+  expiresAt     DateTime         @map("expires_at")
+  acceptedAt    DateTime?        @map("accepted_at")
+  invitedById   String           @map("invited_by_id")
+  createdAt     DateTime         @default(now()) @map("created_at")
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@map("institution_admin_invitations")
+  @@index([institutionId])
+  @@index([email])
+  @@index([status])
+}
+
+model Department {
+  id            String   @id @default(uuid())
+  institutionId String   @map("institution_id")
+  name          String
+  code          String
+  headName      String?  @map("head_name")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  institution Institution       @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  programs    AcademicProgram[]
+
+  @@unique([institutionId, code])
+  @@map("departments")
+  @@index([institutionId, isActive])
+}
+
+model AcademicProgram {
+  id            String   @id @default(uuid())
+  institutionId String   @map("institution_id")
+  departmentId  String   @map("department_id")
+  name          String
+  code          String
+  degreeLevel   String?  @map("degree_level")
+  durationYears Int?     @map("duration_years")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  department  Department  @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@unique([institutionId, code])
+  @@map("academic_programs")
+  @@index([institutionId, departmentId])
+}
+
+model AcademicYear {
+  id            String   @id @default(uuid())
+  institutionId String   @map("institution_id")
+  label         String
+  startDate     DateTime @map("start_date")
+  endDate       DateTime @map("end_date")
+  isCurrent     Boolean  @default(false) @map("is_current")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@unique([institutionId, label])
+  @@map("academic_years")
+  @@index([institutionId, isActive])
+}
+
+model CredentialCorrectionRequest {
+  id               String           @id @default(uuid())
+  certificateId    String           @map("certificate_id")
+  studentId        String           @map("student_id")
+  institutionId    String           @map("institution_id")
+  fieldName        String           @map("field_name")
+  currentValue     String           @map("current_value")
+  requestedValue   String           @map("requested_value")
+  reason           String
+  status           CorrectionStatus @default(PENDING)
+  reviewedByUserId String?          @map("reviewed_by_user_id")
+  reviewerNotes    String?          @map("reviewer_notes")
+  reviewedAt       DateTime?        @map("reviewed_at")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  @@map("credential_correction_requests")
+  @@index([studentId, status])
+  @@index([institutionId, status])
+  @@index([certificateId])
+}
+
+model StudentPortfolioShare {
+  id                String    @id @default(uuid())
+  studentId         String    @map("student_id")
+  tokenHash         String    @unique @map("token_hash")
+  title             String    @default("Verified Academic Portfolio")
+  includeProfile    Boolean   @default(true) @map("include_profile")
+  includeSkills     Boolean   @default(true) @map("include_skills")
+  certificateIds    Json      @map("certificate_ids")
+  expiresAt         DateTime  @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  viewCount         Int       @default(0) @map("view_count")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@map("student_portfolio_shares")
+  @@index([studentId])
+  @@index([expiresAt])
+}
+
+model CertificateApprovalRequest {
+  id                  String                 @id @default(uuid())
+  institutionId       String                 @map("institution_id")
+  requestType         String                 @map("request_type") // SINGLE | BATCH
+  targetId            String?                @map("target_id")
+  title               String
+  payload             Json
+  requestedByUserId   String                 @map("requested_by_user_id")
+  coordinatorUserId   String?                @map("coordinator_user_id")
+  coordinatorNotes    String?                @map("coordinator_notes")
+  coordinatorActionAt DateTime?              @map("coordinator_action_at")
+  adminUserId         String?                @map("admin_user_id")
+  adminNotes          String?                @map("admin_notes")
+  adminActionAt       DateTime?              @map("admin_action_at")
+  rejectionReason     String?                @map("rejection_reason")
+  status              WorkflowApprovalStatus @default(PENDING_COORDINATOR)
+  createdAt           DateTime               @default(now()) @map("created_at")
+  updatedAt           DateTime               @updatedAt @map("updated_at")
+
+  @@map("certificate_approval_requests")
+  @@index([institutionId, status])
+  @@index([requestedByUserId])
+}
+
+model InstitutionApiKey {
+  id              String    @id @default(uuid())
+  institutionId   String    @map("institution_id")
+  name            String
+  keyPrefix       String    @map("key_prefix")
+  keyHash         String    @unique @map("key_hash")
+  scopes          Json
+  rateLimitPerMin Int       @default(60) @map("rate_limit_per_min")
+  createdByUserId String    @map("created_by_user_id")
+  lastUsedAt      DateTime? @map("last_used_at")
+  revokedAt       DateTime? @map("revoked_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+
+  @@map("institution_api_keys")
+  @@index([institutionId])
+}
+
+model InstitutionWebhook {
+  id            String   @id @default(uuid())
+  institutionId String   @map("institution_id")
+  url           String
+  secretHash    String   @map("secret_hash")
+  events        Json
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  institution Institution          @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  deliveries  WebhookDeliveryLog[]
+
+  @@map("institution_webhooks")
+  @@index([institutionId, isActive])
+}
+
+model WebhookDeliveryLog {
+  id          String   @id @default(uuid())
+  webhookId   String   @map("webhook_id")
+  event       String
+  payload     Json
+  statusCode  Int?     @map("status_code")
+  success     Boolean  @default(false)
+  error       String?
+  deliveredAt DateTime @default(now()) @map("delivered_at")
+
+  webhook InstitutionWebhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@map("webhook_delivery_logs")
+  @@index([webhookId, deliveredAt])
+}
+
+model FraudAlert {
+  id             String           @id @default(uuid())
+  category       String
+  severity       FraudSeverity    @default(MEDIUM)
+  reason         String
+  institutionId  String?          @map("institution_id")
+  relatedEntity  String?          @map("related_entity")
+  metadata       Json?
+  status         FraudAlertStatus @default(OPEN)
+  reviewedById   String?          @map("reviewed_by_id")
+  reviewNotes    String?          @map("review_notes")
+  reviewedAt     DateTime?        @map("reviewed_at")
+  detectedAt     DateTime         @default(now()) @map("detected_at")
+
+  @@map("fraud_alerts")
+  @@index([status, severity])
+  @@index([institutionId])
+  @@index([detectedAt])
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  title       String
+  message     String
+  category    String    @default("INFO")
+  link        String?
+  dedupeKey   String?   @map("dedupe_key")
+  readAt      DateTime? @map("read_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@map("notifications")
+  @@index([userId, readAt, createdAt])
+  @@index([dedupeKey])
 }

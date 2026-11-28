@@ -9,6 +9,10 @@ import { InstitutionsService } from './institutions.service';
 import { RegisterInstitutionDto } from './dto/register-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
 import { RejectInstitutionDto } from './dto/reject-institution.dto';
+import {
+  AcceptInstitutionInvitationDto,
+  AdminCreateInstitutionDto,
+} from './dto/admin-create-institution.dto';
 
 @ApiTags('institutions')
 @Controller('institutions')
@@ -20,6 +24,29 @@ export class InstitutionsController {
   @ApiOperation({ summary: 'Submit a new institution registration request' })
   register(@Body() dto: RegisterInstitutionDto) {
     return this.institutionsService.register(dto);
+  }
+
+  @Post('admin-create')
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Super Admin adds a new institution in PENDING status' })
+  adminCreate(@Body() dto: AdminCreateInstitutionDto, @CurrentUser() user: AuthUser) {
+    return this.institutionsService.adminCreate(dto, user);
+  }
+
+  @Public()
+  @Post('invitations/accept')
+  @ApiOperation({ summary: 'Primary institution admin accepts invitation and sets password' })
+  acceptInvitation(@Body() dto: AcceptInstitutionInvitationDto) {
+    return this.institutionsService.acceptInvitation(dto);
+  }
+
+  @Get(':id/details')
+  @Roles(UserRole.SUPER_ADMIN)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Get detailed institution profile, on-chain V3 status, and history' })
+  getDetails(@Param('id') id: string) {
+    return this.institutionsService.getDetails(id);
   }
 
   @Get()

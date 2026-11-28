@@ -45,19 +45,32 @@ export default {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))',
         },
-        // CertiChain brand colors
+        // CertiChain Enterprise SaaS palette
         certichain: {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          200: '#c7d2fe',
-          300: '#a5b4fc',
-          400: '#818cf8',
-          500: '#6366f1',  // primary brand
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
-          950: '#1e1b4b',
+          50: '#F3F6FA',
+          100: '#E2E8F0',
+          200: '#BFDBFE',
+          300: '#93C5FD',
+          400: '#4F96DF',
+          500: '#2878C8',  // Primary action blue
+          600: '#2878C8',  // Primary button
+          700: '#1D5FA3',
+          800: '#1A497A',
+          900: '#17365D',  // Deep navy sidebar
+          950: '#0F2440',
+        },
+        enterprise: {
+          bg: '#FFFFFF',
+          surface: '#F3F6FA',
+          sidebar: '#17365D',
+          primary: '#2878C8',
+          teal: '#159B91',
+          text: '#1E293B',
+          muted: '#64748B',
+          border: '#E2E8F0',
+          success: '#15803D',
+          warning: '#D97706',
+          error: '#DC2626',
         },
       },
       borderRadius: {

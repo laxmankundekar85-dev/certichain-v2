@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, Download, EyeOff, FileJson, Share2, X } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { toast } from 'sonner';
 import { certificatesService } from '@/services/certificates.service';
 import { employerV3Service, vcV3Service } from '@/services/v3-phase5.service';
@@ -177,20 +178,25 @@ export default function StudentConsentAndVcPage() {
           </div>
 
           {createdShare && (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs space-y-1">
-              <div className="font-semibold text-emerald-900">Share Link Ready</div>
-              <div className="flex items-center justify-between gap-2">
-                <code className="break-all text-emerald-800">{createdShare.shareUrl}</code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(createdShare.shareUrl);
-                    toast.success('Copied share link');
-                  }}
-                  className="rounded bg-emerald-600 px-2 py-1 text-white shrink-0"
-                >
-                  <Copy className="h-3 w-3" />
-                </button>
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs space-y-2">
+              <div className="font-semibold text-[#15803D]">Share Link & QR Code Ready</div>
+              <div className="flex items-center gap-3">
+                <div className="rounded border border-[#E2E8F0] bg-white p-1.5 shrink-0">
+                  <QRCodeSVG value={createdShare.shareUrl} size={84} />
+                </div>
+                <div className="flex-1 min-w-0 space-y-2">
+                  <code className="block break-all text-emerald-800">{createdShare.shareUrl}</code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(createdShare.shareUrl);
+                      toast.success('Copied share link');
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-[#15803D] px-2.5 py-1 text-white"
+                  >
+                    <Copy className="h-3 w-3" /> Copy Link
+                  </button>
+                </div>
               </div>
             </div>
           )}
