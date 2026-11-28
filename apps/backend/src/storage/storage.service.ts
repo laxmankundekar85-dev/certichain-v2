@@ -31,6 +31,11 @@ export class StorageService {
       this.s3Bucket = this.config.get<string>('S3_BUCKET');
 
       if (!this.s3Bucket || !accessKeyId || !secretAccessKey) {
+        if (this.config.get<string>('NODE_ENV') === 'production') {
+          throw new Error(
+            'STORAGE_PROVIDER=s3 requires S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY in production',
+          );
+        }
         this.logger.warn(
           'STORAGE_PROVIDER=s3 set without full S3 credentials/bucket; falling back to local storage.',
         );

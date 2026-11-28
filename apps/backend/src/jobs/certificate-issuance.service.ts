@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { ConfigService } from '@nestjs/config';
 import { BlockchainContractVersion, CertificateStatus, TxStatus } from '@prisma/client';
 import * as Bull from 'bull';
-import Redis from 'ioredis';
+import Redis, { RedisOptions } from 'ioredis';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlockchainService } from '../blockchain/blockchain.service';
 import { BlockchainV3Service } from '../blockchain-v3/blockchain-v3.service';
@@ -40,27 +40,29 @@ export class CertificateIssuanceJobService implements OnModuleInit, OnModuleDest
   ) {}
 
   async onModuleInit(): Promise<void> {
-    const redisUrl = this.config.get<string>('REDIS_URL');
+    const redisUrl = this.config.get<string>('REDIS_URL')?.trim();
     const host = this.config.get<string>('REDIS_HOST', 'localhost');
     const port = this.config.get<number>('REDIS_PORT', 6379);
     const password = this.config.get<string>('REDIS_PASSWORD');
+    const useTls =
+      this.config.get<string>('REDIS_TLS') === 'true' || Boolean(redisUrl?.startsWith('rediss://'));
 
-    // Only attempt BullMQ initialization if Redis is reachable quickly
+    const probeOpts: RedisOptions = {
+      lazyConnect: true,
+      connectTimeout: 2500,
+      maxRetriesPerRequest: 0,
+      retryStrategy: () => null,
+      ...(useTls ? { tls: { rejectUnauthorized: false } } : {}),
+    };
+
+    // Only attempt Bull initialization if Redis is reachable quickly
     const probe = redisUrl
-      ? new Redis(redisUrl, {
-          lazyConnect: true,
-          connectTimeout: 400,
-          maxRetriesPerRequest: 0,
-          retryStrategy: () => null,
-        })
+      ? new Redis(redisUrl, probeOpts)
       : new Redis({
+          ...probeOpts,
           host,
           port,
           password: password || undefined,
-          lazyConnect: true,
-          connectTimeout: 400,
-          maxRetriesPerRequest: 0,
-          retryStrategy: () => null,
         });
 
     probe.on('error', () => undefined);
@@ -70,9 +72,25 @@ export class CertificateIssuanceJobService implements OnModuleInit, OnModuleDest
       await probe.ping();
       probe.disconnect(false);
 
+      const bullRedisOpts: RedisOptions = {
+        maxRetriesPerRequest: null,
+        enableReadyCheck: false,
+        connectTimeout: 5000,
+        ...(useTls ? { tls: { rejectUnauthorized: false } } : {}),
+      };
+
       const bullOpts: Bull.QueueOptions = redisUrl
-        ? { redis: redisUrl }
-        : { redis: { host, port, password: password || undefined } };
+        ? {
+            createClient: () => new Redis(redisUrl, bullRedisOpts),
+          }
+        : {
+            redis: {
+              ...bullRedisOpts,
+              host,
+              port,
+              password: password || undefined,
+            },
+          };
 
       this.queue = new Bull<IssuanceJobPayload>('certificate-issuance', {
         ...bullOpts,
@@ -84,12 +102,16 @@ export class CertificateIssuanceJobService implements OnModuleInit, OnModuleDest
         },
       });
 
+      this.queue.on('error', err => {
+        this.logger.warn(`Bull queue error: ${err.message}`);
+      });
+
       this.queue.process(async job => {
         await this.processIssuance(job.data);
       });
 
       this.usingBull = true;
-      this.logger.log('BullMQ certificate-issuance queue connected to Redis');
+      this.logger.log('Bull certificate-issuance queue connected to Redis');
     } catch {
       probe.disconnect(false);
       this.usingBull = false;

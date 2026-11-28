@@ -148,7 +148,7 @@ export class HealthController {
 
     const commonOpts: RedisOptions = {
       lazyConnect: true,
-      connectTimeout: 400,
+      connectTimeout: 2000,
       maxRetriesPerRequest: 0,
       enableOfflineQueue: false,
       retryStrategy: () => null,
@@ -169,7 +169,7 @@ export class HealthController {
     let timer: NodeJS.Timeout | undefined;
     try {
       const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Redis probe timeout')), 450);
+        timer = setTimeout(() => reject(new Error('Redis probe timeout')), 2500);
         timer.unref?.();
       });
 

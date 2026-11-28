@@ -49,5 +49,18 @@ describe('StorageService', () => {
     const s3Fallback = new StorageService(configMock);
     expect(s3Fallback.getActiveProvider()).toBe('local');
   });
+
+  it('should throw instead of falling back to local in production when S3 credentials are incomplete', () => {
+    const configMock = {
+      get: jest.fn((key: string, def?: unknown) => {
+        if (key === 'STORAGE_PROVIDER') return 's3';
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'STORAGE_LOCAL_PATH') return tempDir;
+        return def;
+      }),
+    } as unknown as ConfigService;
+
+    expect(() => new StorageService(configMock)).toThrow('STORAGE_PROVIDER=s3 requires');
+  });
 });
 
