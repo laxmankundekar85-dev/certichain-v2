@@ -80,6 +80,11 @@ export default function App() {
           <Route path="/how-it-works" element={<HowItWorksPage />} />
           <Route path="/register-institution" element={<RegisterInstitutionPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/login/student" element={<LoginPage defaultRole="STUDENT" />} />
+          <Route path="/login/institution" element={<LoginPage defaultRole="INSTITUTION_ADMIN" />} />
+          <Route path="/login/issuer" element={<LoginPage defaultRole="AUTHORIZED_ISSUER" />} />
+          <Route path="/login/super-admin" element={<LoginPage defaultRole="SUPER_ADMIN" />} />
+          <Route path="/login/employer" element={<LoginPage defaultRole="EMPLOYER" />} />
           <Route path="/invitations/accept" element={<AcceptInvitationPage />} />
           <Route path="/verify/:certificateId" element={<VerifyPage />} />
           <Route path="/verify/batch" element={<BatchProofVerifyPage />} />
