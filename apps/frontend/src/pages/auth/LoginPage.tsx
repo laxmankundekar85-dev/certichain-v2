@@ -11,9 +11,7 @@ import {
   Loader2,
   GraduationCap,
   Building2,
-  UserCheck,
   ShieldAlert,
-  Briefcase,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { authService } from '@/services/auth.service';
@@ -61,28 +59,12 @@ const PORTALS: PortalConfig[] = [
     icon: <Building2 className="h-4 w-4" />,
   },
   {
-    role: 'AUTHORIZED_ISSUER',
-    label: 'Issuer',
-    title: 'Authorized Issuer Sign In',
-    subtitle: 'Issue and sign credentials for your authorized department',
-    placeholder: 'issuer@university.edu',
-    icon: <UserCheck className="h-4 w-4" />,
-  },
-  {
     role: 'SUPER_ADMIN',
     label: 'Super Admin',
     title: 'Platform Super Admin Sign In',
     subtitle: 'Monitor blockchain, approve institutions, and audit platform health',
     placeholder: 'superadmin@certichain.dev',
     icon: <ShieldAlert className="h-4 w-4" />,
-  },
-  {
-    role: 'EMPLOYER',
-    label: 'Employer',
-    title: 'Employer Verifier Sign In',
-    subtitle: 'Request student consent and verify academic credentials',
-    placeholder: 'hr@company.com',
-    icon: <Briefcase className="h-4 w-4" />,
   },
 ];
 
@@ -148,7 +130,7 @@ export default function LoginPage({ defaultRole = 'STUDENT' }: { defaultRole?: U
         </div>
 
         {/* Separate Portal Selector Tabs */}
-        <div className="mb-4 grid grid-cols-5 gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1">
+        <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1">
           {PORTALS.map(portal => {
             const active = portal.role === selectedRole;
             return (
