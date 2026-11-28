@@ -40,9 +40,9 @@ export const institutionsService = {
   },
 
   async approve(id: string) {
-    const { data } = await api.patch<ApiResponse<{ institution: Institution; blockchainTxHash: string | null }>>(
-      `/institutions/${id}/approve`,
-    );
+    const { data } = await api.patch<
+      ApiResponse<{ institution: Institution; blockchainTxHash: string | null; invitationToken?: string | null }>
+    >(`/institutions/${id}/approve`, undefined, { timeout: 120000 });
     return data.data;
   },
 

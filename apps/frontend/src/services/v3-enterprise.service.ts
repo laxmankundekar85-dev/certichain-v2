@@ -193,7 +193,9 @@ export const v3EnterpriseService = {
     return data.data;
   },
   approveInstitutionV3OnChain: async (id: string) => {
-    const { data } = await api.post(`/v3/blockchain/institutions/${id}/approve`);
+    const { data } = await api.post(`/v3/blockchain/institutions/${id}/approve`, undefined, {
+      timeout: 120000,
+    });
     return data.data;
   },
   runFraudScan: async () => {
