@@ -1,3 +1,9 @@
+databases:
+  - name: certichain-staging-db
+    databaseName: certichain_staging
+    user: certichain_user
+    plan: free
+
 services:
   - type: web
     name: certichain-backend-staging
@@ -18,7 +24,9 @@ services:
       - key: CORS_ORIGIN
         sync: false
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: certichain-staging-db
+          property: connectionString
       - key: REDIS_URL
         sync: false
       - key: JWT_ACCESS_SECRET
@@ -30,9 +38,9 @@ services:
       - key: METRICS_BEARER_TOKEN
         sync: false
       - key: SEPOLIA_RPC_URL
-        sync: false
+        value: https://ethereum-sepolia-rpc.publicnode.com
       - key: BLOCKCHAIN_RPC_URL
-        sync: false
+        value: https://ethereum-sepolia-rpc.publicnode.com
       - key: BLOCKCHAIN_NETWORK
         value: sepolia
       - key: CHAIN_ID
