@@ -203,6 +203,20 @@ See [Phase 5 Production & VC Architecture](docs/architecture/phase5-vc-observabi
 
 ---
 
+## Deployments
+
+| Environment | Frontend | Backend API | Database | Network |
+|---|---|---|---|---|
+| **Production** (`main`) | https://certichain-v2.vercel.app | https://certichain-backend-mn8q.onrender.com/api | Render PostgreSQL (`certichain-db`) | Ethereum Sepolia (`11155111`) |
+| **Staging** (`staging`) | https://certichain-frontend-staging.vercel.app | https://certichain-backend-staging.onrender.com/api | Neon PostgreSQL (`certichain-staging`) | Ethereum Sepolia (`11155111`) |
+
+- **Deployed Sepolia Contracts:**
+  - **V2 (`CertiChainRegistry`):** `0xD96Fe542Af78aFFF4F7e06a498BDF6D8CC801F0f`
+  - **V3 (`CertiChainRegistryV3`):** `0xA0F323A92cD539D4dCc50B21BAD9631e521DfFB5`
+- **Staging Blueprint:** Configured via [`render.staging.yaml`](render.staging.yaml) (Render Docker web service) and Vercel (`apps/frontend`, `staging` branch).
+
+---
+
 ## Team
 
 | Member | Role |
