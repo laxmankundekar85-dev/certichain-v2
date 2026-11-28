@@ -35,7 +35,7 @@ export class BlockchainService {
 
   constructor(private readonly config: ConfigService) {
     const rpcUrl = this.config.get<string>('BLOCKCHAIN_RPC_URL', 'http://127.0.0.1:8545');
-    const privateKey = this.config.get<string>('ISSUER_PRIVATE_KEY', '');
+    const privateKey = this.config.get<string>('ISSUER_PRIVATE_KEY', '').trim();
     this.contractAddress = this.config.get<string>(
       'CONTRACT_ADDRESS',
       '0x0000000000000000000000000000000000000000',

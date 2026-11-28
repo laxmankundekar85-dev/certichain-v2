@@ -36,9 +36,10 @@ export class BlockchainV3Service {
     const rpcUrl =
       this.config.get<string>('SEPOLIA_RPC_URL') ||
       this.config.get<string>('BLOCKCHAIN_RPC_URL', 'http://127.0.0.1:8545');
-    const privateKey =
+    const privateKey = (
       this.config.get<string>('BLOCKCHAIN_SIGNER_PRIVATE_KEY') ||
-      this.config.get<string>('ISSUER_PRIVATE_KEY', '');
+      this.config.get<string>('ISSUER_PRIVATE_KEY', '')
+    ).trim();
     this.contractV2Address =
       this.config.get<string>('CONTRACT_V2_ADDRESS') ||
       this.config.get<string>('CONTRACT_ADDRESS', '0x0000000000000000000000000000000000000000');
