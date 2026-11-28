@@ -6,6 +6,7 @@ import PublicLayout from '@/layouts/PublicLayout';
 import DashboardLayout from '@/layouts/DashboardLayout';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import { LoadingSkeleton } from '@/components/common/LoadingSkeleton';
+import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 
 // Public pages
 const LandingPage = lazy(() => import('@/pages/public/LandingPage'));
@@ -69,7 +70,8 @@ function PageFallback() {
 
 export default function App() {
   return (
-    <Suspense fallback={<PageFallback />}>
+    <ErrorBoundary>
+      <Suspense fallback={<PageFallback />}>
       <Routes>
         {/* ── Public Routes ─────────────────────────────── */}
         <Route element={<PublicLayout />}>
@@ -196,6 +198,7 @@ export default function App() {
         {/* ── Catch-all ─────────────────────────────────── */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </Suspense>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
