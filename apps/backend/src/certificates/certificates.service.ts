@@ -229,8 +229,58 @@ export class CertificatesService {
 
   async getPdfFile(idOrCertId: string, requester: AuthUser) {
     const cert = await this.findOne(idOrCertId, requester);
-    const buffer = await this.storage.getFile(cert.storageKey);
-    return { buffer, certificateId: cert.certificateId };
+    try {
+      const buffer = await this.storage.getFile(cert.storageKey);
+      return { buffer, certificateId: cert.certificateId };
+    } catch {
+      const verificationUrl = this.qrService.getVerificationUrl(cert.certificateId);
+      const qrBuffer = await this.qrService.generateQrBuffer(cert.certificateId);
+
+      let buffer: Buffer;
+      const tpl = cert.templateVersionId
+        ? await this.prisma.credentialTemplateVersion.findUnique({
+            where: { id: cert.templateVersionId },
+          })
+        : null;
+
+      if (tpl) {
+        buffer = await this.pdfService.generateTemplatedPdf({
+          certificateId: cert.certificateId,
+          institutionName: cert.institution.name,
+          institutionEmail: cert.institution.officialEmail,
+          studentName: cert.student.user.name,
+          studentNumber: cert.student.studentNumber,
+          certificateType: cert.certificateType,
+          courseName: cert.courseName,
+          grade: cert.grade,
+          issueDate: new Date(cert.issueDate),
+          expiresAt: cert.expiresAt ? new Date(cert.expiresAt) : null,
+          verificationUrl,
+          qrBuffer,
+          layout: tpl.layout,
+          primaryColor: tpl.primaryColor,
+          accentColor: tpl.accentColor,
+          footerText: tpl.footerText,
+        });
+      } else {
+        buffer = await this.pdfService.generateCertificatePdf({
+          certificateId: cert.certificateId,
+          institutionName: cert.institution.name,
+          institutionEmail: cert.institution.officialEmail,
+          studentName: cert.student.user.name,
+          studentNumber: cert.student.studentNumber,
+          certificateType: cert.certificateType,
+          courseName: cert.courseName,
+          grade: cert.grade,
+          issueDate: new Date(cert.issueDate),
+          verificationUrl,
+          qrBuffer,
+        });
+      }
+
+      await this.storage.saveFile(cert.storageKey, buffer, 'application/pdf').catch(() => undefined);
+      return { buffer, certificateId: cert.certificateId };
+    }
   }
 
   async getQrFile(idOrCertId: string, requester: AuthUser) {
@@ -238,7 +288,13 @@ export class CertificatesService {
     if (!cert.qrCodeUrl) {
       return this.qrService.generateQrBuffer(cert.certificateId);
     }
-    return this.storage.getFile(cert.qrCodeUrl);
+    try {
+      return await this.storage.getFile(cert.qrCodeUrl);
+    } catch {
+      const qrBuffer = await this.qrService.generateQrBuffer(cert.certificateId);
+      await this.storage.saveFile(cert.qrCodeUrl, qrBuffer, 'image/png').catch(() => undefined);
+      return qrBuffer;
+    }
   }
 
   async revoke(idOrCertId: string, reason: string, admin: AuthUser) {
