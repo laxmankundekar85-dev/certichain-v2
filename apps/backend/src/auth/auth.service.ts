@@ -85,7 +85,7 @@ export class AuthService {
     if (!rawIdentifier) {
       throw new UnauthorizedException('Email or Student ID is required');
     }
-    const lockKey = rawIdentifier.toLowerCase();
+    const lockKey = `${rawIdentifier.toLowerCase()}:${meta?.ipAddress ?? 'unknown'}`;
     this.assertNotLocked(lockKey);
 
     let user = null;
@@ -273,33 +273,34 @@ export class AuthService {
     return this.mapAuthUser(user);
   }
 
-  private assertNotLocked(email: string): void {
-    const record = this.failedAttempts.get(email);
+  private assertNotLocked(lockKey: string): void {
+    const record = this.failedAttempts.get(lockKey);
     if (!record?.lockedUntil) return;
 
     if (Date.now() < record.lockedUntil) {
+      const minsLeft = Math.max(1, Math.ceil((record.lockedUntil - Date.now()) / 60000));
       throw new HttpException(
-        'Too many failed login attempts. Please try again later.',
+        `Too many failed login attempts. Please try again in ${minsLeft} minute(s).`,
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    this.failedAttempts.delete(email);
+    this.failedAttempts.delete(lockKey);
   }
 
-  private recordFailedAttempt(email: string): void {
-    const maxAttempts = this.config.get<number>('AUTH_MAX_FAILED_ATTEMPTS', 5);
-    const lockoutMinutes = this.config.get<number>('AUTH_LOCKOUT_MINUTES', 15);
-    const current = this.failedAttempts.get(email) ?? { count: 0 };
+  private recordFailedAttempt(lockKey: string): void {
+    const maxAttempts = this.config.get<number>('AUTH_MAX_FAILED_ATTEMPTS', 10);
+    const lockoutMinutes = this.config.get<number>('AUTH_LOCKOUT_MINUTES', 5);
+    const current = this.failedAttempts.get(lockKey) ?? { count: 0 };
     const nextCount = current.count + 1;
 
     if (nextCount >= maxAttempts) {
-      this.failedAttempts.set(email, {
+      this.failedAttempts.set(lockKey, {
         count: nextCount,
         lockedUntil: Date.now() + lockoutMinutes * 60 * 1000,
       });
     } else {
-      this.failedAttempts.set(email, { count: nextCount });
+      this.failedAttempts.set(lockKey, { count: nextCount });
     }
   }
 

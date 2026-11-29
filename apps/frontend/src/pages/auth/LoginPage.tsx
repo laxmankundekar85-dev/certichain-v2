@@ -74,19 +74,21 @@ export default function LoginPage({ defaultRole = 'STUDENT' }: { defaultRole?: U
   const [selectedRole, setSelectedRole] = useState<UserRole>(defaultRole);
   const [showPassword, setShowPassword] = useState(false);
 
-  useEffect(() => {
-    setSelectedRole(defaultRole);
-  }, [defaultRole]);
-
-  const activePortal = PORTALS.find(p => p.role === selectedRole) ?? PORTALS[0];
-
   const {
     register,
     handleSubmit,
+    reset,
     formState: { errors },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
   });
+
+  useEffect(() => {
+    setSelectedRole(defaultRole);
+    reset({ email: '', password: '' });
+  }, [defaultRole, reset]);
+
+  const activePortal = PORTALS.find(p => p.role === selectedRole) ?? PORTALS[0];
 
   const loginMutation = useMutation({
     mutationFn: authService.login,
@@ -137,7 +139,10 @@ export default function LoginPage({ defaultRole = 'STUDENT' }: { defaultRole?: U
               <button
                 key={portal.role}
                 type="button"
-                onClick={() => setSelectedRole(portal.role)}
+                onClick={() => {
+                  setSelectedRole(portal.role);
+                  reset({ email: '', password: '' });
+                }}
                 className={`flex flex-col items-center justify-center gap-1 rounded-md px-2 py-2 text-[11px] font-medium transition-colors ${
                   active
                     ? 'bg-[#17365D] text-white'
